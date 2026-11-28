@@ -7,6 +7,7 @@ import { patrolIncidentService } from '../services/patrolIncidentService';
 import { patrolLocationService } from '../services/patrolLocationService';
 import { notificationService, SystemNotification } from '../services/notificationService';
 import { locationService } from '../services/locationService';
+import { api } from '../services/api';
 
 interface PatrolAuthContextType {
   officer: PatrolOfficer | null;
@@ -59,8 +60,15 @@ export const PatrolAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               referenceNumber: active.referenceNumber,
               timestamp: active.timestamp,
               citizenName: active.citizenName,
+              contactNumber: active.contactNumber || (active as any).citizenMobile,
+              emergencyType: active.emergencyType,
+              description: active.description,
+              photoUrl: active.photoUrl,
+              videoUrl: active.videoUrl,
+              distanceKm: active.distanceKm,
               latitude: active.latitude,
               longitude: active.longitude,
+              data: active,
             } as any;
           });
           setActiveAssignment(null);
@@ -91,17 +99,67 @@ export const PatrolAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Reliable 3-second polling loop for assigned emergency dispatches
+  // High-speed 4-second polling loop + instant cross-tab storage trigger for emergency dispatches
   useEffect(() => {
     if (!officer) return;
 
     refreshAssignment();
     const interval = setInterval(() => {
       refreshAssignment();
-    }, 3000);
+    }, 4000);
 
-    return () => clearInterval(interval);
+    // Instant cross-tab sync when citizen dispatches
+    let onStorage: any = null;
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      onStorage = (e: StorageEvent) => {
+        if (e.key === 'pnp_last_dispatch_time') {
+          refreshAssignment();
+        }
+      };
+      window.addEventListener('storage', onStorage);
+    }
+
+    return () => {
+      clearInterval(interval);
+      if (onStorage && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('storage', onStorage);
+      }
+    };
   }, [officer?.id]);
+
+  // Live GPS tracking broadcast when officer is on-duty/online
+  useEffect(() => {
+    if (!officer) {
+      patrolLocationService.stopActiveTracking();
+      return;
+    }
+
+    if (patrolStatus === 'AVAILABLE' || patrolStatus === 'RESPONDING' || patrolStatus === 'ON_SCENE') {
+      patrolLocationService.startActiveTracking(officer.id, patrolStatus, activeAssignment?.id);
+    } else {
+      patrolLocationService.stopActiveTracking();
+    }
+
+    return () => {
+      patrolLocationService.stopActiveTracking();
+    };
+  }, [officer?.id, patrolStatus, activeAssignment?.id]);
+
+  // Periodic patrol officer heartbeat (every 30s) so backend knows app is alive
+  useEffect(() => {
+    if (!officer || patrolStatus === 'OFFLINE' || patrolStatus === 'OFF_DUTY') return;
+
+    const ping = () => {
+      api.request('/patrol/heartbeat', { method: 'POST' }).catch(() => {});
+    };
+
+    ping();
+    const hbInterval = setInterval(ping, 30000);
+
+    return () => {
+      clearInterval(hbInterval);
+    };
+  }, [officer?.id, patrolStatus]);
 
   const initPatrolAuth = async () => {
     try {
@@ -222,6 +280,16 @@ export const PatrolAuthProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (inc) {
       setActiveAssignment(inc);
       setPatrolStatus('ON_SCENE');
+      setOfficer((prev) =>
+        prev
+          ? {
+              ...prev,
+              latitude: inc.latitude,
+              longitude: inc.longitude,
+              status: 'ON_SCENE',
+            }
+          : prev
+      );
     }
     return inc;
   };

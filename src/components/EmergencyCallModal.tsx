@@ -6,6 +6,7 @@ import {
   Modal,
   TouchableOpacity,
   Platform,
+  Image,
 } from 'react-native';
 import {
   PhoneCall,
@@ -17,9 +18,13 @@ import {
   Minimize2,
   Maximize2,
   Phone,
+  Mic,
+  MicOff,
 } from 'lucide-react-native';
 
 import { callBridgeService, CallBridgeEvent } from '../services/callBridgeService';
+import { realtimeVoiceService } from '../services/realtimeVoiceService';
+import { getStationLogoAsset } from '../utils/stationLogo';
 
 export type CallRole = 'STATION' | 'PATROL' | 'CITIZEN';
 
@@ -45,6 +50,7 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
   const [callState, setCallState] = useState<'INCOMING' | 'CALLING' | 'CONNECTED'>('CALLING');
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [duration, setDuration] = useState<number>(0);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
   const hasInitialized = useRef(false);
 
   // Initialize call state ONCE when modal becomes visible
@@ -174,7 +180,11 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
 
               <View style={styles.roleBadgeContainer}>
                 {role === 'STATION' ? (
-                  <Building2 color="#FACC15" size={16} />
+                  <Image
+                    source={getStationLogoAsset(undefined, name)}
+                    style={{ width: 22, height: 22 }}
+                    resizeMode="contain"
+                  />
                 ) : role === 'PATROL' ? (
                   <Shield color="#60A5FA" size={16} />
                 ) : (
@@ -184,7 +194,7 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
               </View>
 
               <Text style={styles.targetName}>{name || 'Patrol Responder'}</Text>
-              <Text style={styles.targetNumber}>{phoneNumber || '085-341-2111'}</Text>
+              <Text style={styles.targetNumber}>{phoneNumber || '09985987292'}</Text>
 
               <View style={[styles.phoneIconPulse, styles.incomingPulse]}>
                 <PhoneCall color="#10B981" size={48} />
@@ -224,15 +234,43 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
               </View>
 
               <Text style={styles.targetName}>{name || 'PNP Responder'}</Text>
-              <Text style={styles.targetNumber}>{phoneNumber || '085-341-2111'}</Text>
+              <Text style={styles.targetNumber}>{phoneNumber || '09985987292'}</Text>
 
               <Text style={styles.timerDisplay}>{formatSecs(duration)}</Text>
 
-              <View style={styles.phoneIconPulse}>
-                <PhoneCall color="#FACC15" size={48} />
+              <View style={[styles.phoneIconPulse, role === 'STATION' && { padding: 8 }]}>
+                {role === 'STATION' ? (
+                  <Image
+                    source={getStationLogoAsset(undefined, name)}
+                    style={{ width: 48, height: 48 }}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <PhoneCall color="#FACC15" size={48} />
+                )}
               </View>
 
-              <View style={styles.footerGroup}>
+              <View style={[styles.footerGroup, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 }]}>
+                {callState === 'CONNECTED' && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      const nextMuted = !isMuted;
+                      setIsMuted(nextMuted);
+                      realtimeVoiceService.setMute(nextMuted);
+                    }}
+                    style={{
+                      backgroundColor: isMuted ? '#EF4444' : '#334155',
+                      width: 52,
+                      height: 52,
+                      borderRadius: 26,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {isMuted ? <MicOff color="#fff" size={24} /> : <Mic color="#fff" size={24} />}
+                  </TouchableOpacity>
+                )}
+
                 <TouchableOpacity style={styles.endCallBtn} onPress={handleEndCall}>
                   <PhoneOff color="#FFFFFF" size={24} />
                   <Text style={styles.endCallBtnText}>END CALL</Text>

@@ -11,7 +11,9 @@
       "icon": "./assets/expo.icon",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "PNP EmergencyLink needs your location to identify the nearest available emergency responder and send your emergency location.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "PNP EmergencyLink needs your location to identify the nearest available emergency responder and send your emergency location."
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "PNP EmergencyLink needs your location to identify the nearest available emergency responder and send your emergency location.",
+        "NSCameraUsageDescription": "PNP EmergencyLink needs camera access to capture emergency evidence.",
+        "NSMicrophoneUsageDescription": "PNP EmergencyLink needs microphone access to record emergency video evidence."
       }
     },
     "android": {
@@ -25,7 +27,9 @@
       },
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "CAMERA",
+        "RECORD_AUDIO"
       ],
       "predictiveBackGestureEnabled": false
     },
@@ -49,14 +53,15 @@
         {
           "locationAlwaysAndWhenInUsePermission": "PNP EmergencyLink needs your location to identify the nearest available emergency responder and send your emergency location."
         }
-      ]
+      ],
+      ["expo-camera", {"cameraPermission": "PNP EmergencyLink needs camera access to capture emergency evidence."}]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
     },
     "extra": {
-      "EXPO_PUBLIC_API_URL": "http://192.168.1.148:8000/api",
+      "EXPO_PUBLIC_API_URL": "http://192.168.137.1:8000/api",
       "eas": {
         "projectId": "cd584c99-7894-423c-a0a9-5ec6462b1516"
       }

@@ -28,12 +28,15 @@ import {
   Car,
   Check,
   X,
+  Mic,
+  MicOff,
 } from 'lucide-react-native';
 import { usePatrolAuth } from '../../../context/PatrolAuthContext';
 import { incidentService } from '../../../services/incidentService';
 import { patrolIncidentService } from '../../../services/patrolIncidentService';
 import { PatrolMapCard } from '../../../components/patrol/PatrolMapCard';
 import { callBridgeService } from '../../../services/callBridgeService';
+import { realtimeVoiceService } from '../../../services/realtimeVoiceService';
 import { formatDateTime, formatCoordinates } from '../../../utils/formatters';
 import { handleSafeBack } from '../../../utils/navigation';
 import { Incident } from '../../../types/incident';
@@ -50,6 +53,7 @@ function OutgoingCallOverlay({
 }) {
   const [phase, setPhase] = React.useState<'RINGING' | 'CONNECTED'>('RINGING');
   const [seconds, setSeconds] = React.useState(0);
+  const [isMuted, setIsMuted] = React.useState(false);
 
   const fmt = (s: number) =>
     `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -142,25 +146,47 @@ function OutgoingCallOverlay({
         <Phone color={iconColor} size={52} />
       </View>
 
-      {/* End call */}
-      <TouchableOpacity
-        onPress={() => {
-          callBridgeService.endCall();
-          onEnd();
-        }}
-        style={{
-          backgroundColor: '#EF4444',
-          paddingHorizontal: 48,
-          paddingVertical: 18,
-          borderRadius: 40,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 14,
-        }}
-      >
-        <PhoneOff color="#fff" size={24} />
-        <Text style={{ color: '#fff', fontSize: 17, fontWeight: '900', letterSpacing: 1 }}>END CALL</Text>
-      </TouchableOpacity>
+      {/* Action buttons */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+        {phase === 'CONNECTED' && (
+          <TouchableOpacity
+            onPress={() => {
+              const nextMuted = !isMuted;
+              setIsMuted(nextMuted);
+              realtimeVoiceService.setMute(nextMuted);
+            }}
+            style={{
+              backgroundColor: isMuted ? '#EF4444' : '#334155',
+              width: 56,
+              height: 56,
+              borderRadius: 28,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {isMuted ? <MicOff color="#fff" size={24} /> : <Mic color="#fff" size={24} />}
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          onPress={() => {
+            callBridgeService.endCall();
+            onEnd();
+          }}
+          style={{
+            backgroundColor: '#EF4444',
+            paddingHorizontal: 40,
+            paddingVertical: 18,
+            borderRadius: 40,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <PhoneOff color="#fff" size={24} />
+          <Text style={{ color: '#fff', fontSize: 17, fontWeight: '900', letterSpacing: 1 }}>END CALL</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -168,11 +194,12 @@ function OutgoingCallOverlay({
 export default function PatrolIncidentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { officer, resolveIncident, refreshAssignment } = usePatrolAuth();
+  const { officer, startResponding, markOnScene, resolveIncident, refreshAssignment } = usePatrolAuth();
 
   const [incident, setIncident] = useState<Incident | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Calling modal state
   const [showCallModal, setShowCallModal] = useState<boolean>(false);
@@ -190,6 +217,7 @@ export default function PatrolIncidentDetailScreen() {
   const loadIncident = async () => {
     if (!id) return;
     setIsLoading(true);
+    setErrorMessage(null);
     try {
       let inc = await patrolIncidentService.getIncidentById(id);
       if (!inc) {
@@ -198,8 +226,9 @@ export default function PatrolIncidentDetailScreen() {
       if (inc) {
         setIncident(inc);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn('[PatrolIncidentDetail] load error:', e);
+      setErrorMessage(e?.message || 'Failed to load latest incident details from server.');
     } finally {
       setIsLoading(false);
     }
@@ -208,16 +237,21 @@ export default function PatrolIncidentDetailScreen() {
   const handleStartResponding = async () => {
     if (!incident) return;
     setIsUpdating(true);
+    setErrorMessage(null);
     try {
-      const updated = await patrolIncidentService.updateIncidentStatus(incident.id, 'RESPONDING');
+      const updated = await startResponding(incident.id);
       if (updated) {
         setIncident(updated);
       } else {
-        setIncident({ ...incident, status: 'RESPONDING' });
+        const direct = await patrolIncidentService.updateIncidentStatus(incident.id, 'RESPONDING');
+        if (direct) {
+          setIncident(direct);
+          await refreshAssignment();
+        }
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Status update to RESPONDING error:', e);
-      setIncident({ ...incident, status: 'RESPONDING' });
+      setErrorMessage(e?.message || 'Unable to update status to RESPONDING on server. Please check connection and try again.');
     } finally {
       setIsUpdating(false);
     }
@@ -226,16 +260,21 @@ export default function PatrolIncidentDetailScreen() {
   const handleMarkOnScene = async () => {
     if (!incident) return;
     setIsUpdating(true);
+    setErrorMessage(null);
     try {
-      const updated = await patrolIncidentService.markOnScene(incident.id);
+      const updated = await markOnScene(incident.id);
       if (updated) {
         setIncident(updated);
       } else {
-        setIncident({ ...incident, status: 'ON_SCENE' });
+        const direct = await patrolIncidentService.markOnScene(incident.id);
+        if (direct) {
+          setIncident(direct);
+          await refreshAssignment();
+        }
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Status update to ON_SCENE error:', e);
-      setIncident({ ...incident, status: 'ON_SCENE' });
+      setErrorMessage(e?.message || 'Unable to update status to ON SCENE on server. Please check connection and try again.');
     } finally {
       setIsUpdating(false);
     }
@@ -243,30 +282,49 @@ export default function PatrolIncidentDetailScreen() {
 
   const handleOpenNavigation = () => {
     if (!incident) return;
-    const lat = incident.latitude;
-    const lng = incident.longitude;
+    const destLat = incident.latitude;
+    const destLng = incident.longitude;
+
+    const hasOfficerCoords =
+      typeof officer?.latitude === 'number' &&
+      typeof officer?.longitude === 'number' &&
+      !isNaN(officer.latitude) &&
+      !isNaN(officer.longitude) &&
+      officer.latitude !== 0 &&
+      officer.longitude !== 0;
+
+    const navUrl = hasOfficerCoords
+      ? `https://www.google.com/maps/dir/?api=1&origin=${officer.latitude},${officer.longitude}&destination=${destLat},${destLng}&travelmode=driving`
+      : `https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`;
 
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined') {
-        window.open(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`, '_blank');
+        window.open(navUrl, '_blank');
       }
       return;
     }
 
-    const url = Platform.OS === 'ios'
-      ? `maps:0,0?q=${lat},${lng}`
-      : `geo:${lat},${lng}?q=${lat},${lng}(Emergency Location)`;
+    const nativeUrl = Platform.OS === 'ios'
+      ? `maps:0,0?q=${destLat},${destLng}`
+      : `geo:${destLat},${destLng}?q=${destLat},${destLng}(Emergency Location)`;
 
-    Linking.openURL(url).catch(() => {
-      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`);
+    Linking.openURL(nativeUrl).catch(() => {
+      Linking.openURL(navUrl);
     });
   };
 
   const handleConfirmResolution = async () => {
     if (!incident) return;
     setIsResolving(true);
+    setErrorMessage(null);
     try {
-      await resolveIncident(incident.id, resolutionNotes.trim(), 'Resolved');
+      let resolved = await resolveIncident(incident.id, resolutionNotes.trim(), 'Resolved');
+      if (!resolved) {
+        resolved = await patrolIncidentService.resolveIncident(incident.id, resolutionNotes.trim(), 'Resolved');
+      }
+      if (resolved) {
+        setIncident(resolved);
+      }
       setResolveSuccessMsg(`✓ Incident ${incident.referenceNumber || incident.id} has been marked as RESOLVED.`);
       setShowResolveModal(false);
 
@@ -275,6 +333,7 @@ export default function PatrolIncidentDetailScreen() {
       }, 1200);
     } catch (e: any) {
       console.error('Resolve error:', e);
+      setErrorMessage(e?.message || 'Failed to resolve incident on server. Please try again.');
     } finally {
       setIsResolving(false);
     }
@@ -314,6 +373,14 @@ export default function PatrolIncidentDetailScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.container}>
+        {/* Error Alert Banner */}
+        {errorMessage && (
+          <View style={styles.toastError}>
+            <AlertTriangle color="#EF4444" size={20} />
+            <Text style={styles.toastErrorText}>{errorMessage}</Text>
+          </View>
+        )}
+
         {/* Success Toast Banner */}
         {resolveSuccessMsg && (
           <View style={styles.toastSuccess}>
@@ -354,11 +421,18 @@ export default function PatrolIncidentDetailScreen() {
         {/* Interactive Map & Route Section */}
         <Text style={styles.sectionHeader}>INCIDENT NAVIGATION & LOCATION</Text>
         <PatrolMapCard
-          officerLat={officer?.latitude || 8.9482}
-          officerLng={officer?.longitude || 125.5412}
+          officerLat={officer?.latitude ?? null}
+          officerLng={officer?.longitude ?? null}
           incidentLat={incident.latitude}
           incidentLng={incident.longitude}
-          distanceKm={incident.distanceKm || 0.8}
+          distanceKm={incident.distanceKm}
+          incidentAddress={incident.description || 'Butuan City Incident Target'}
+          incidentRef={refNumber}
+          emergencyType={incident.emergencyType}
+          incidentStatus={incident.status}
+          officerName={officer?.name || officer?.badgeNumber}
+          patrolUnitName={officer?.unitName || (officer as any)?.patrol_unit_name || 'Patrol Unit'}
+          patrolStatus={officer?.status || (isOnScene ? 'ON_SCENE' : isResponding ? 'RESPONDING' : 'ASSIGNED')}
           isOnScene={isOnScene}
           onNavigatePress={handleOpenNavigation}
         />
@@ -396,8 +470,9 @@ export default function PatrolIncidentDetailScreen() {
                   callBridgeService.startCall(
                     officer?.patrol_unit_name || 'Mobile Patrol Unit 1',
                     citizenPhone || '09171234567',
-                    'PATROL',
-                    'PATROL_OFFICER'
+                    'CITIZEN',
+                    'PATROL_OFFICER',
+                    incident.id
                   );
                   setShowCallModal(true);
                 }
@@ -607,6 +682,23 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   toastSuccessText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    flex: 1,
+  },
+  toastError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(127, 29, 29, 0.9)',
+    borderColor: '#EF4444',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+    gap: 10,
+  },
+  toastErrorText: {
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',

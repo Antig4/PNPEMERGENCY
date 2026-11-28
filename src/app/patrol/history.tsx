@@ -6,6 +6,7 @@ import { ArrowLeft, History, ShieldCheck } from 'lucide-react-native';
 import { usePatrolAuth } from '../../context/PatrolAuthContext';
 import { useRoleGuard } from '../../hooks/useRoleGuard';
 import { patrolIncidentService } from '../../services/patrolIncidentService';
+import { Incident } from '../../types/incident';
 import { IncidentCard } from '../../components/IncidentCard';
 import { handleSafeBack } from '../../utils/navigation';
 

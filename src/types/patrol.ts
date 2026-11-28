@@ -25,6 +25,7 @@ export interface PatrolOfficer {
   name: string; // e.g. "Patrol 01" / "PO3 Juan Santos"
   rank: string; // e.g. "Police Corporal"
   unitName: string; // e.g. "Mobile Patrol Unit 1"
+  patrol_unit_name?: string;
   stationName: string; // e.g. "Butuan City Police Station 1"
   contactNumber: string;
   role: 'PATROL_OFFICER';

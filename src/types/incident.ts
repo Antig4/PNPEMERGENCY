@@ -29,17 +29,25 @@ export interface Incident {
   citizenId: string;
   citizenName: string;
   contactNumber: string;
+  citizenMobile?: string;
   emergencyType: EmergencyCategory;
   description?: string;
   latitude: number;
   longitude: number;
   accuracy: number | null;
+  locationAccuracy?: number | null;
   timestamp: string; // ISO string
   responderId?: string;
   responder?: Responder;
   responderType?: 'PATROL' | 'STATION';
   responderName?: string;
   responderContactNumber?: string;
+  assignedPatrolId?: string;
+  assignedPatrolBadge?: string;
+  assignedPatrolName?: string;
+  assignedPatrolMobile?: string;
+  assignedStationId?: string;
+  assignedStationName?: string;
   declineReason?: string;
   photoUrl?: string;
   videoUrl?: string;

@@ -41,6 +41,11 @@ export const incidentService = {
       });
 
       if (res.success && res.data) {
+        if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem('pnp_last_dispatch_time', String(Date.now()));
+          } catch (_) {}
+        }
         const incident = this.transformIncident(res.data);
         if (res.dispatch_result) {
           incident.responderType = res.dispatch_result.responder_type;
@@ -159,14 +164,23 @@ export const incidentService = {
     const assignedStation = data.assigned_station || data.police_station || {};
     const citizen = data.citizen || {};
 
-    const responder = assignedPatrol.id
+    const patrolId = assignedPatrol.id ? String(assignedPatrol.id) : (data.assigned_patrol_id ? String(data.assigned_patrol_id) : undefined);
+    const patrolName = assignedPatrol.user?.full_name || assignedPatrol.patrol_unit_name || (data.responder_type === 'PATROL' ? data.responder_name : undefined);
+    const patrolBadge = assignedPatrol.badge_number;
+    const patrolMobile = assignedPatrol.user?.mobile_number || assignedPatrol.contact_number || (data.responder_type === 'PATROL' ? data.responder_contact_number : undefined);
+
+    const stationId = assignedStation.id ? String(assignedStation.id) : (data.assigned_station_id ? String(data.assigned_station_id) : undefined);
+    const stationName = assignedStation.station_name || (data.responder_type === 'STATION' ? data.responder_name : undefined);
+    const stationPhone = assignedStation.contact_number || (data.responder_type === 'STATION' ? data.responder_contact_number : undefined);
+
+    const responder = assignedPatrol.id || data.assigned_patrol_id
       ? {
-          id: String(assignedPatrol.id),
-          name: assignedPatrol.patrol_unit_name || assignedPatrol.unitName || assignedPatrol.officer_name || 'Patrol Unit',
-          code: assignedPatrol.badge_number || 'PATROL',
+          id: String(assignedPatrol.id || data.assigned_patrol_id),
+          name: patrolName || 'Patrol Unit',
+          code: patrolBadge || 'PATROL',
           type: 'Patrol Officer',
-          stationName: assignedStation.station_name || 'Station Desk',
-          contactNumber: assignedPatrol.contact_number || '0998 598 6231',
+          stationName: stationName || 'Station Desk',
+          contactNumber: patrolMobile || '09181112222',
           distanceKm: data.distance_km || 0.8,
           estimatedArrivalMins: 4,
           latitude: Number(assignedPatrol.current_latitude || data.latitude),
@@ -188,16 +202,23 @@ export const incidentService = {
       description: data.description || '',
       photoUrl: data.photo_url || data.photoUrl || undefined,
       videoUrl: data.video_url || data.videoUrl || undefined,
-      responderType: data.responder_type || (assignedPatrol.id ? 'PATROL' : 'STATION'),
-      responderName: data.responder_name || (assignedPatrol.id ? (assignedPatrol.user?.full_name || assignedPatrol.patrol_unit_name) : assignedStation.station_name),
-      responderContactNumber: data.responder_contact_number || (assignedPatrol.id ? (assignedPatrol.user?.mobile_number || assignedPatrol.contact_number) : assignedStation.contact_number),
+      responderType: data.responder_type || (patrolId ? 'PATROL' : 'STATION'),
+      responderName: data.responder_name || (data.responder_type === 'PATROL' ? patrolName : stationName),
+      responderContactNumber: data.responder_contact_number || (data.responder_type === 'PATROL' ? patrolMobile : stationPhone),
+      assignedPatrolId: patrolId,
+      assignedPatrolName: patrolName,
+      assignedPatrolBadge: patrolBadge,
+      assignedPatrolMobile: patrolMobile,
+      assignedStationId: stationId,
+      assignedStationName: stationName,
       declineReason: data.decline_reason || data.declineReason || undefined,
       citizenId: String(citizen.id || data.citizen_id || ''),
       citizenName: citizen.full_name || citizen.name || data.citizen_name || 'Citizen Informant',
       contactNumber: citizen.mobile_number || data.citizen_mobile || '',
       timestamp: data.reported_at || data.created_at || new Date().toISOString(),
-      responderId: assignedPatrol.id ? String(assignedPatrol.id) : undefined,
+      responderId: patrolId,
       responder,
+      distanceKm: data.distance_km || 0.8,
       statusHistory: Array.isArray(data.status_history)
         ? data.status_history.map((h: any) => ({
             status: h.new_status || h.status,

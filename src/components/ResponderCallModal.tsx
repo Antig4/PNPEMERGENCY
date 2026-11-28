@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -8,6 +8,7 @@ import {
   Linking,
   ActivityIndicator,
   Platform,
+  Image,
 } from 'react-native';
 import {
   PhoneCall,
@@ -20,9 +21,13 @@ import {
   PhoneOff,
   UserCheck,
   RotateCcw,
+  Mic,
+  MicOff,
 } from 'lucide-react-native';
 import { callBridgeService } from '../services/callBridgeService';
+import { realtimeVoiceService } from '../services/realtimeVoiceService';
 import { Incident } from '../types/incident';
+import { getStationLogoAsset } from '../utils/stationLogo';
 
 interface ResponderCallModalProps {
   visible: boolean;
@@ -41,46 +46,69 @@ export const ResponderCallModal: React.FC<ResponderCallModalProps> = ({
   const [activeCallTarget, setActiveCallTarget] = useState<{ name: string; number: string; type: 'STATION' | 'PATROL' } | null>(null);
   const [callEnded, setCallEnded] = useState<boolean>(false);
   const [contactSuccess, setContactSuccess] = useState<boolean>(false);
+  const [callDuration, setCallDuration] = useState<number>(0);
+  const [callState, setCallState] = useState<'RINGING' | 'CONNECTED' | 'IDLE'>('IDLE');
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!callingMode) return;
+
+    const unsubscribe = callBridgeService.subscribe((evt) => {
+      if (evt.status === 'CONNECTED') {
+        setCallState('CONNECTED');
+      } else if (evt.status === 'ENDED') {
+        setCallState('IDLE');
+        setCallingMode(false);
+      }
+    });
+
+    return unsubscribe;
+  }, [callingMode]);
+
+  useEffect(() => {
+    if (callState !== 'CONNECTED') return;
+    const interval = setInterval(() => setCallDuration((d) => d + 1), 1000);
+    return () => clearInterval(interval);
+  }, [callState]);
 
   if (!visible || !incident) return null;
 
-  const stationName = incident.assignedStationName || 'Butuan City Police Station 1';
-  const stationPhone = incident.responderContactNumber || incident.responder?.contactNumber || '085-341-2111';
+  const isPatrolNearest = incident.responderType === "PATROL" || Boolean(incident.assignedPatrolId || incident.assignedPatrolName);
+  const stationName = incident.assignedStationName || "Butuan City Police Station 1";
+  const stationPhone = (incident.responderType === "STATION" ? incident.responderContactNumber : null) || "085-341-2111";
 
-  const hasPatrol = Boolean(incident.assignedPatrolName || incident.assignedPatrolId);
-  const patrolName = incident.assignedPatrolName || 'Patrol Officer';
-  const patrolBadge = incident.assignedPatrolBadge || 'PNP-BCPO';
-  const patrolPhone = incident.assignedPatrolMobile || '09171234567';
+  const hasPatrol = Boolean(incident.assignedPatrolName || incident.assignedPatrolId || incident.responderType === "PATROL");
+  const patrolName = incident.assignedPatrolName || (incident.responderType === "PATROL" ? incident.responderName : undefined) || "Mobile Patrol Unit 1";
+  const patrolBadge = incident.assignedPatrolBadge || "BCPO-99421";
+  const patrolPhone = incident.assignedPatrolMobile || (incident.responderType === "PATROL" ? incident.responderContactNumber : undefined) || "09181112222";
+  const fmtDuration = (s: number) =>
+    `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
-  const handleInitiateCall = async (name: string, rawNumber: string, type: 'STATION' | 'PATROL') => {
-    const cleanNumber = rawNumber.replace(/[^\d+]/g, '');
-    const telUrl = `tel:${cleanNumber}`;
-
+  const handleInitiateCall = (name: string, rawNumber: string, type: 'STATION' | 'PATROL') => {
     setActiveCallTarget({ name, number: rawNumber, type });
     setCallingMode(true);
     setCallEnded(false);
+    setCallState('RINGING');
+    setCallDuration(0);
 
     try {
       callBridgeService.startCall(
-        incident.citizenName || 'Citizen',
+        incident.citizenName || 'Citizen Informant',
         incident.citizenMobile || rawNumber,
         type === 'STATION' ? 'STATION' : 'PATROL',
-        'CITIZEN'
+        'CITIZEN',
+        incident.id
       );
     } catch (_) {}
-
-    try {
-      const canOpen = await Linking.canOpenURL(telUrl);
-      if (canOpen) {
-        await Linking.openURL(telUrl);
-      }
-    } catch (e) {
-      console.warn('[ResponderCallModal] Call link launch error:', e);
-    }
   };
 
   const handleEndCallInApp = () => {
+    try {
+      callBridgeService.endCall();
+    } catch (_) {}
     setCallingMode(false);
+    setCallState('IDLE');
+    setCallDuration(0);
     if (onConfirmContact && incident) {
       onConfirmContact(incident.id);
     }
@@ -90,20 +118,50 @@ export const ResponderCallModal: React.FC<ResponderCallModalProps> = ({
   return (
     <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={onContinue}>
       <View style={styles.overlay}>
-        {/* Calling Overlay Screen */}
+        {/* In-App VoIP Call Screen (Direct Patrol <-> Citizen Server Bridge) */}
         {callingMode && activeCallTarget ? (
           <View style={styles.fullCallScreen}>
             <View style={styles.callHeaderBox}>
-              <Text style={styles.callingLabelText}>CALLING...</Text>
+              <Text style={[styles.callingLabelText, callState === 'CONNECTED' && { color: '#10B981' }]}>
+                {callState === 'CONNECTED' ? '● CALL CONNECTED' : 'CALLING RESPONDER...'}
+              </Text>
               <Text style={styles.callTargetName}>{activeCallTarget.name}</Text>
-              <Text style={styles.callTargetNumber}>{activeCallTarget.number}</Text>
+              <Text style={styles.callTargetNumber}>
+                {callState === 'CONNECTED' ? fmtDuration(callDuration) : activeCallTarget.number}
+              </Text>
 
-              <View style={styles.callPulseCircle}>
-                <PhoneCall color="#FACC15" size={42} />
+              <View style={[styles.callPulseCircle, callState === 'CONNECTED' && { borderColor: '#10B981', backgroundColor: '#0F2A1A' }]}>
+                <PhoneCall color={callState === 'CONNECTED' ? '#10B981' : '#FACC15'} size={42} />
               </View>
+
+              <Text style={{ color: '#94A3B8', fontSize: 13, textAlign: 'center', marginTop: 12 }}>
+                {callState === 'CONNECTED'
+                  ? 'In-app emergency audio line active'
+                  : 'Connecting to assigned responder unit...'}
+              </Text>
             </View>
 
-            <View style={styles.callFooterBox}>
+            <View style={[styles.callFooterBox, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 }]}>
+              {callState === 'CONNECTED' && (
+                <TouchableOpacity
+                  onPress={() => {
+                    const nextMuted = !isMuted;
+                    setIsMuted(nextMuted);
+                    realtimeVoiceService.setMute(nextMuted);
+                  }}
+                  style={{
+                    backgroundColor: isMuted ? '#EF4444' : '#334155',
+                    width: 54,
+                    height: 54,
+                    borderRadius: 27,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {isMuted ? <MicOff color="#fff" size={24} /> : <Mic color="#fff" size={24} />}
+                </TouchableOpacity>
+              )}
+
               <TouchableOpacity style={styles.endCallBtn} onPress={handleEndCallInApp}>
                 <PhoneOff color="#FFFFFF" size={28} />
                 <Text style={styles.endCallBtnText}>END CALL</Text>
@@ -135,39 +193,86 @@ export const ResponderCallModal: React.FC<ResponderCallModalProps> = ({
             <View style={styles.body}>
               <Text style={styles.sectionHeading}>CALL NEAREST RESPONDER:</Text>
 
-              {/* Call Station */}
-              <TouchableOpacity
-                style={styles.btnCallStation}
-                onPress={() => handleInitiateCall(stationName, stationPhone, 'STATION')}
-              >
-                <Building2 color="#000000" size={24} />
-                <View style={styles.btnTextCol}>
-                  <Text style={styles.btnStationTitle}>CALL NEAREST POLICE STATION</Text>
-                  <Text style={styles.btnStationSub}>{stationName} · {stationPhone}</Text>
-                </View>
-                <PhoneCall color="#000000" size={20} />
-              </TouchableOpacity>
+              {/* If patrol is nearest responder (Flow A), show Patrol first, Station second. Otherwise show Station first. */}
+              {isPatrolNearest ? (
+                <>
+                  {/* Primary: Assigned Patrol Unit */}
+                  {hasPatrol ? (
+                    <TouchableOpacity
+                      style={[styles.btnCallPatrol, { backgroundColor: '#2563EB', borderColor: '#60A5FA', borderWidth: 2 }]}
+                      onPress={() => handleInitiateCall(patrolName, patrolPhone, 'PATROL')}
+                    >
+                      <Shield color="#FFFFFF" size={24} />
+                      <View style={styles.btnTextCol}>
+                        <Text style={[styles.btnPatrolTitle, { color: '#FFFFFF', fontWeight: '900' }]}>CALL NEAREST RESPONDER (PATROL)</Text>
+                        <Text style={styles.btnPatrolSub}>{patrolName} ({patrolBadge}) · {patrolPhone}</Text>
+                      </View>
+                      <PhoneCall color="#FFFFFF" size={20} />
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={styles.patrolUnavailableBox}>
+                      <AlertTriangle color="#FBBF24" size={18} />
+                      <Text style={styles.patrolUnavailableText}>
+                        Dispatched patrol unit details will appear as soon as an officer accepts.
+                      </Text>
+                    </View>
+                  )}
 
-              {/* Call Patrol Unit */}
-              {hasPatrol ? (
-                <TouchableOpacity
-                  style={styles.btnCallPatrol}
-                  onPress={() => handleInitiateCall(patrolName, patrolPhone, 'PATROL')}
-                >
-                  <Shield color="#FFFFFF" size={24} />
-                  <View style={styles.btnTextCol}>
-                    <Text style={styles.btnPatrolTitle}>CALL ASSIGNED PATROL UNIT</Text>
-                    <Text style={styles.btnPatrolSub}>{patrolName} ({patrolBadge})</Text>
-                  </View>
-                  <PhoneCall color="#FFFFFF" size={20} />
-                </TouchableOpacity>
+                  {/* Secondary: Police Station Desk */}
+                  <TouchableOpacity
+                    style={[styles.btnCallStation, { marginTop: 10 }]}
+                    onPress={() => handleInitiateCall(stationName, stationPhone, 'STATION')}
+                  >
+                    <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: '#0F172A', alignItems: 'center', justifyContent: 'center', padding: 2 }}>
+                      <Image
+                        source={getStationLogoAsset(incident?.assignedStationId, stationName)}
+                        style={{ width: '100%', height: '100%' }}
+                        resizeMode="contain"
+                      />
+                    </View>
+                    <View style={styles.btnTextCol}>
+                      <Text style={styles.btnStationTitle}>CALL POLICE STATION DESK</Text>
+                      <Text style={styles.btnStationSub}>{stationName} · {stationPhone}</Text>
+                    </View>
+                    <PhoneCall color="#000000" size={20} />
+                  </TouchableOpacity>
+                </>
               ) : (
-                <View style={styles.patrolUnavailableBox}>
-                  <AlertTriangle color="#FBBF24" size={18} />
-                  <Text style={styles.patrolUnavailableText}>
-                    Dispatched patrol unit details will appear as soon as an officer accepts.
-                  </Text>
-                </View>
+                <>
+                  {/* Primary: Nearest Police Station */}
+                  <TouchableOpacity
+                    style={[styles.btnCallStation, { borderWidth: 2, borderColor: '#F59E0B' }]}
+                    onPress={() => handleInitiateCall(stationName, stationPhone, 'STATION')}
+                  >
+                    <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: '#0F172A', alignItems: 'center', justifyContent: 'center', padding: 2 }}>
+                      <Image
+                        source={getStationLogoAsset(incident?.assignedStationId, stationName)}
+                        style={{ width: '100%', height: '100%' }}
+                        resizeMode="contain"
+                      />
+                    </View>
+                    <View style={styles.btnTextCol}>
+                      <Text style={styles.btnStationTitle}>CALL NEAREST POLICE STATION</Text>
+                      <Text style={styles.btnStationSub}>{stationName} · {stationPhone}</Text>
+                    </View>
+                    <PhoneCall color="#000000" size={20} />
+                  </TouchableOpacity>
+
+                  {/* Secondary: Patrol Unit (if available) */}
+                  {hasPatrol ? (
+                    <TouchableOpacity
+                      style={[styles.btnCallPatrol, { marginTop: 10 }]}
+                      onPress={() => handleInitiateCall(patrolName, patrolPhone, 'PATROL')}
+                    >
+                      <Shield color="#FFFFFF" size={24} />
+                      <View style={styles.btnTextCol}>
+                        <Text style={styles.btnPatrolTitle}>CALL PATROL UNIT</Text>
+                        <Text style={styles.btnPatrolSub}>{patrolName} ({patrolBadge}) · {patrolPhone}</Text>
+                      </View>
+                      <PhoneCall color="#FFFFFF" size={20} />
+                    </TouchableOpacity>
+                  ) : null}
+                </>
               )}
             </View>
 

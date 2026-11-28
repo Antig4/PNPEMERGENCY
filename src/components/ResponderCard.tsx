@@ -1,8 +1,11 @@
 import React from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, Linking } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, Linking, Image } from 'react-native';
 import { Shield, Phone, MapPin, Navigation } from 'lucide-react-native';
 import { Responder } from '../types/responder';
 import { formatDistance } from '../utils/formatters';
+import { getStationLogoAsset } from '../utils/stationLogo';
+
+import { callBridgeService } from '../services/callBridgeService';
 
 interface ResponderCardProps {
   responder: Responder;
@@ -17,7 +20,12 @@ export const ResponderCard: React.FC<ResponderCardProps> = ({
     if (onCallPress) {
       onCallPress();
     } else if (responder.contactNumber) {
-      Linking.openURL(`tel:${responder.contactNumber}`);
+      callBridgeService.startCall(
+        responder.name,
+        responder.contactNumber,
+        responder.type === 'Police Station' ? 'STATION' : 'PATROL',
+        'CITIZEN'
+      );
     }
   };
 

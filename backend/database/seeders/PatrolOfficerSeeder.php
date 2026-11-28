@@ -15,6 +15,9 @@ class PatrolOfficerSeeder extends Seeder
         $station1 = PoliceStation::where('station_code', 'BCPO-PS1')->first();
         $station2 = PoliceStation::where('station_code', 'BCPO-PS2')->first();
         $station3 = PoliceStation::where('station_code', 'BCPO-PS3')->first();
+        $station4 = PoliceStation::where('station_code', 'BCPO-PS4')->first();
+        $station5 = PoliceStation::where('station_code', 'BCPO-PS5')->first();
+        $stationHQ = PoliceStation::where('station_code', 'BCPO-HQ')->first();
 
         // 1. Citizen Demo Account
         User::updateOrCreate(
@@ -101,6 +104,62 @@ class PatrolOfficerSeeder extends Seeder
             );
         }
 
+        if ($stationHQ) {
+            User::updateOrCreate(
+                ['email' => 'hq@emergencylink.ph'],
+                [
+                    'full_name' => 'CTOC HQ Desk Officer',
+                    'mobile_number' => '09985987292',
+                    'password' => Hash::make('stationpass123'),
+                    'role' => User::ROLE_STATION_USER,
+                    'status' => User::STATUS_ACTIVE,
+                    'police_station_id' => $stationHQ->id,
+                ]
+            );
+        }
+
+        if ($station3) {
+            User::updateOrCreate(
+                ['email' => 'station3@emergencylink.ph'],
+                [
+                    'full_name' => 'Station 3 Desk Officer',
+                    'mobile_number' => '09985987297',
+                    'password' => Hash::make('stationpass123'),
+                    'role' => User::ROLE_STATION_USER,
+                    'status' => User::STATUS_ACTIVE,
+                    'police_station_id' => $station3->id,
+                ]
+            );
+        }
+
+        if ($station4) {
+            User::updateOrCreate(
+                ['email' => 'station4@emergencylink.ph'],
+                [
+                    'full_name' => 'Station 4 Desk Officer',
+                    'mobile_number' => '09985987299',
+                    'password' => Hash::make('stationpass123'),
+                    'role' => User::ROLE_STATION_USER,
+                    'status' => User::STATUS_ACTIVE,
+                    'police_station_id' => $station4->id,
+                ]
+            );
+        }
+
+        if ($station5) {
+            User::updateOrCreate(
+                ['email' => 'station5@emergencylink.ph'],
+                [
+                    'full_name' => 'Station 5 Desk Officer',
+                    'mobile_number' => '09985987301',
+                    'password' => Hash::make('stationpass123'),
+                    'role' => User::ROLE_STATION_USER,
+                    'status' => User::STATUS_ACTIVE,
+                    'police_station_id' => $station5->id,
+                ]
+            );
+        }
+
         // 2. Patrol Officer 01 (AVAILABLE - Closest: ~0.8 km)
         $user1 = User::updateOrCreate(
             ['email' => 'patrol01@emergencylink.ph'],
@@ -119,7 +178,7 @@ class PatrolOfficerSeeder extends Seeder
                 'user_id' => $user1->id,
                 'police_station_id' => $station1?->id ?? 1,
                 'patrol_unit_name' => 'Mobile Patrol Unit 1',
-                'availability_status' => PatrolOfficer::STATUS_AVAILABLE,
+                'availability_status' => PatrolOfficer::STATUS_OFFLINE,
                 'current_latitude' => 8.9482,
                 'current_longitude' => 125.5412,
                 'location_accuracy' => 4.5,
@@ -145,7 +204,7 @@ class PatrolOfficerSeeder extends Seeder
                 'user_id' => $user2->id,
                 'police_station_id' => $station1?->id ?? 1,
                 'patrol_unit_name' => 'Mobile Patrol Unit 2',
-                'availability_status' => PatrolOfficer::STATUS_AVAILABLE,
+                'availability_status' => PatrolOfficer::STATUS_OFFLINE,
                 'current_latitude' => 8.9550,
                 'current_longitude' => 125.5490,
                 'location_accuracy' => 5.0,
@@ -171,7 +230,7 @@ class PatrolOfficerSeeder extends Seeder
                 'user_id' => $user3->id,
                 'police_station_id' => $station2?->id ?? 2,
                 'patrol_unit_name' => 'Mobile Patrol Unit 3',
-                'availability_status' => PatrolOfficer::STATUS_RESPONDING,
+                'availability_status' => PatrolOfficer::STATUS_OFFLINE,
                 'current_latitude' => 8.9600,
                 'current_longitude' => 125.5550,
                 'location_accuracy' => 6.0,
@@ -201,6 +260,110 @@ class PatrolOfficerSeeder extends Seeder
                 'current_latitude' => 8.9300,
                 'current_longitude' => 125.5200,
                 'location_accuracy' => 10.0,
+                'location_updated_at' => now(),
+            ]
+        );
+
+        // 6. Patrol Officer 05 (Station 3 - Brgy. Bayanihan)
+        $user5 = User::updateOrCreate(
+            ['email' => 'patrol05@emergencylink.ph'],
+            [
+                'full_name' => 'Patrol Officer Daniel Ramos',
+                'mobile_number' => '09187771111',
+                'password' => Hash::make('patrolpass123'),
+                'role' => User::ROLE_PATROL_OFFICER,
+                'status' => User::STATUS_ACTIVE,
+            ]
+        );
+
+        PatrolOfficer::updateOrCreate(
+            ['badge_number' => 'BCPO-99425'],
+            [
+                'user_id' => $user5->id,
+                'police_station_id' => $station3?->id ?? 3,
+                'patrol_unit_name' => 'Mobile Patrol Unit 5',
+                'availability_status' => PatrolOfficer::STATUS_OFFLINE,
+                'current_latitude' => 8.9405,
+                'current_longitude' => 125.5249,
+                'location_accuracy' => 5.0,
+                'location_updated_at' => now(),
+            ]
+        );
+
+        // 7. Patrol Officer 06 (Station 4 - Ampayon)
+        $user6 = User::updateOrCreate(
+            ['email' => 'patrol06@emergencylink.ph'],
+            [
+                'full_name' => 'Patrol Officer Reynaldo Castro',
+                'mobile_number' => '09187772222',
+                'password' => Hash::make('patrolpass123'),
+                'role' => User::ROLE_PATROL_OFFICER,
+                'status' => User::STATUS_ACTIVE,
+            ]
+        );
+
+        PatrolOfficer::updateOrCreate(
+            ['badge_number' => 'BCPO-99426'],
+            [
+                'user_id' => $user6->id,
+                'police_station_id' => $station4?->id ?? 4,
+                'patrol_unit_name' => 'Mobile Patrol Unit 6',
+                'availability_status' => PatrolOfficer::STATUS_OFFLINE,
+                'current_latitude' => 8.9572,
+                'current_longitude' => 125.6058,
+                'location_accuracy' => 5.0,
+                'location_updated_at' => now(),
+            ]
+        );
+
+        // 8. Patrol Officer 07 (Station 5 - San Mateo)
+        $user7 = User::updateOrCreate(
+            ['email' => 'patrol07@emergencylink.ph'],
+            [
+                'full_name' => 'Patrol Officer Mark Bautista',
+                'mobile_number' => '09187773333',
+                'password' => Hash::make('patrolpass123'),
+                'role' => User::ROLE_PATROL_OFFICER,
+                'status' => User::STATUS_ACTIVE,
+            ]
+        );
+
+        PatrolOfficer::updateOrCreate(
+            ['badge_number' => 'BCPO-99427'],
+            [
+                'user_id' => $user7->id,
+                'police_station_id' => $station5?->id ?? 5,
+                'patrol_unit_name' => 'Mobile Patrol Unit 7',
+                'availability_status' => PatrolOfficer::STATUS_OFFLINE,
+                'current_latitude' => 8.7848,
+                'current_longitude' => 125.5635,
+                'location_accuracy' => 5.0,
+                'location_updated_at' => now(),
+            ]
+        );
+
+        // 9. Patrol Officer 08 (CTOC, HQ)
+        $userHQ = User::updateOrCreate(
+            ['email' => 'patrol08@emergencylink.ph'],
+            [
+                'full_name' => 'Patrol Officer Joseph Tan',
+                'mobile_number' => '09187774444',
+                'password' => Hash::make('patrolpass123'),
+                'role' => User::ROLE_PATROL_OFFICER,
+                'status' => User::STATUS_ACTIVE,
+            ]
+        );
+
+        PatrolOfficer::updateOrCreate(
+            ['badge_number' => 'BCPO-99428'],
+            [
+                'user_id' => $userHQ->id,
+                'police_station_id' => $stationHQ?->id ?? 6,
+                'patrol_unit_name' => 'Mobile Patrol Unit HQ-1',
+                'availability_status' => PatrolOfficer::STATUS_OFFLINE,
+                'current_latitude' => 8.9548,
+                'current_longitude' => 125.5315,
+                'location_accuracy' => 5.0,
                 'location_updated_at' => now(),
             ]
         );

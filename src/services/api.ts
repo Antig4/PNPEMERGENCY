@@ -21,18 +21,25 @@ function resolveApiBaseUrl(): string {
     return 'http://localhost:8000/api';
   }
 
-  // 2. Explicit override via environment variable
-  if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL;
+  // 2. Dynamic host IP from Expo debugger host — LAN mode only.
+  //    Only used if hostUri is a real local IPv4 (e.g. 192.168.x.x).
+  //    Ignored in tunnel mode where hostUri is an ngrok/exp.direct domain.
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants as any).manifest?.debuggerHost ||
+    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost;
+  if (hostUri) {
+    const host = hostUri.split(':')[0];
+    // IPv4 check: only use if it looks like a local network address
+    if (host && /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) && host !== '127.0.0.1') {
+      return `http://${host}:8000/api`;
+    }
   }
 
-  // 3. Dynamic host IP from Expo debugger host (for Expo Go / Dev Client on physical device)
-  const hostUri = Constants.expoConfig?.hostUri || (Constants as any).manifest?.debuggerHost || (Constants as any).manifest2?.extra?.expoGo?.debuggerHost;
-  if (hostUri) {
-    const ip = hostUri.split(':')[0];
-    if (ip && ip !== 'localhost' && ip !== '127.0.0.1') {
-      return `http://${ip}:8000/api`;
-    }
+  // 3. Explicit override via environment variable
+  //    In tunnel mode, set EXPO_PUBLIC_API_URL to the backend ngrok URL.
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL;
   }
 
   // 4. Extra field in app.json (embedded into standalone APK build)
@@ -41,8 +48,8 @@ function resolveApiBaseUrl(): string {
     return extraApiUrl;
   }
 
-  // 5. Mobile Devices fallback (Physical Android phone / Standalone APK default)
-  return 'http://192.168.1.148:8000/api';
+  // 5. Mobile Devices fallback
+  return 'http://192.168.137.1:8000/api';
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
@@ -52,12 +59,15 @@ export const API_BASE_URL = resolveApiBaseUrl();
 export class ApiError extends Error {
   status: number;
   data: any;
+  isApiError: boolean = true;
 
   constructor(message: string, status: number, data?: any) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.data = data;
+    this.isApiError = true;
+    Object.setPrototypeOf(this, ApiError.prototype);
   }
 }
 
@@ -72,7 +82,7 @@ export const api = {
     const patrolToken = await storage.getItem('patrol_auth_token');
     const citizenToken = await storage.getItem('auth_token');
 
-    const isPatrolEndpoint = endpoint.startsWith('/patrol');
+    const isPatrolEndpoint = endpoint.startsWith('/patrol') || endpoint.includes('heartbeat');
     const isCitizenEndpoint = endpoint.startsWith('/citizen');
     const isPatrolPage = typeof window !== 'undefined' && window.location?.pathname?.includes('/patrol');
 
@@ -98,11 +108,16 @@ export const api = {
     const url = `${this.baseUrl}${endpoint}`;
     const headers = await this.getHeaders(options.headers as Record<string, string>, endpoint);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
     try {
       const response = await fetch(url, {
         ...options,
+        signal: controller.signal,
         headers,
       });
+      clearTimeout(timeoutId);
 
       const data = await response.json().catch(() => ({}));
 
@@ -124,11 +139,15 @@ export const api = {
       }
 
       return data as T;
-    } catch (error) {
-      if (error instanceof ApiError) {
+    } catch (error: any) {
+      clearTimeout(timeoutId);
+      if (error instanceof ApiError || error?.name === 'ApiError' || error?.isApiError || error?.status !== undefined) {
         throw error;
       }
-      throw new ApiError('Network request failed — check server is running and API URL is correct', 0, error);
+      if (error?.name === 'AbortError') {
+        throw new ApiError('Request timed out — check that your phone is on the same Wi-Fi and server is running', 0, error);
+      }
+      throw new ApiError(error?.message || 'Network request failed — check server is running and API URL is correct', 0, error);
     }
   },
 };

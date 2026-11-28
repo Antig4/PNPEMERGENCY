@@ -97,6 +97,24 @@ class AuthController extends Controller
         $officerData = null;
 
         if ($user->isPatrolOfficer()) {
+            if ($user->patrolOfficer) {
+                // Prune any previous stale tokens on fresh login
+                $user->tokens()->delete();
+                $token = $user->createToken('patrol_token')->plainTextToken;
+
+                // On login, restore to AVAILABLE unless the officer has an active incident
+                $activeIncident = $user->patrolOfficer->activeIncident();
+                if (!$activeIncident) {
+                    $user->patrolOfficer->update([
+                        'availability_status' => \App\Models\PatrolOfficer::STATUS_AVAILABLE,
+                        'location_updated_at' => now(),
+                    ]);
+                } else {
+                    $user->patrolOfficer->update([
+                        'location_updated_at' => now(),
+                    ]);
+                }
+            }
             $user->load('patrolOfficer.policeStation');
             $officerData = new PatrolOfficerResource($user->patrolOfficer);
         }
@@ -113,11 +131,38 @@ class AuthController extends Controller
     }
 
     /**
+     * Patrol officer heartbeat — called periodically by the mobile app to prove it is still running.
+     * If the app is killed / crashes, heartbeats stop and the officer is auto-offlined
+     * by the console command patrol:auto-offline (runs via scheduler every minute).
+     */
+    public function heartbeat(Request $request)
+    {
+        $user = $request->user();
+
+        if ($user && $user->isPatrolOfficer() && $user->patrolOfficer) {
+            // Just touch location_updated_at so we know the app is alive
+            $user->patrolOfficer->update([
+                'location_updated_at' => now(),
+            ]);
+        }
+
+        return response()->json(['success' => true, 'ts' => now()->toISOString()]);
+    }
+
+    /**
      * Revoke current access token.
      */
     public function logout(Request $request)
     {
-        $request->user()->currentAccessToken()->delete();
+        $user = $request->user();
+        if ($user && $user->isPatrolOfficer() && $user->patrolOfficer) {
+            $user->patrolOfficer->update([
+                'availability_status' => \App\Models\PatrolOfficer::STATUS_OFFLINE,
+            ]);
+            $user->tokens()->delete();
+        } else {
+            $request->user()->currentAccessToken()->delete();
+        }
 
         return response()->json([
             'success' => true,
@@ -135,6 +180,21 @@ class AuthController extends Controller
         $officerData = null;
 
         if ($user->isPatrolOfficer()) {
+            if ($user->patrolOfficer) {
+                // Only mark AVAILABLE if the officer is not in a special active state.
+                // Never override RESPONDING or ON_SCENE with AVAILABLE via /me.
+                // Also never bring back an OFFLINE/OFF_DUTY officer to AVAILABLE
+                // just because they have a valid token — they must explicitly log in.
+                $currentStatus = $user->patrolOfficer->availability_status;
+                $stuckStatuses = [
+                    \App\Models\PatrolOfficer::STATUS_OFFLINE,
+                    \App\Models\PatrolOfficer::STATUS_OFF_DUTY,
+                ];
+                if (!in_array($currentStatus, $stuckStatuses)) {
+                    // Already AVAILABLE / RESPONDING / ON_SCENE — keep as-is, just touch heartbeat
+                    $user->patrolOfficer->touch();
+                }
+            }
             $user->load('patrolOfficer.policeStation');
             $officerData = new PatrolOfficerResource($user->patrolOfficer);
         }

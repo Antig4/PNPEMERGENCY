@@ -2,6 +2,33 @@ import { Incident } from '../types/incident';
 import { DeclineReason, ResolutionOutcome } from '../types/patrol';
 import { api } from './api';
 
+/**
+ * Retry a network call up to `maxAttempts` times when a network error occurs.
+ * Does NOT retry on HTTP errors (4xx/5xx) — only on network-level failures.
+ */
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  maxAttempts: number = 3,
+  delayMs: number = 1500
+): Promise<T> {
+  let lastError: any;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (e: any) {
+      lastError = e;
+      // Don't retry on HTTP errors (status > 0 means server responded)
+      if (e?.status && e.status > 0) throw e;
+      // Don't retry on 409 conflict (another unit accepted) — meaningful error
+      if (e?.status === 409) throw e;
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+      }
+    }
+  }
+  throw lastError;
+}
+
 export const patrolIncidentService = {
   /**
    * Fetch current active assigned incident for authenticated patrol officer
@@ -56,14 +83,16 @@ export const patrolIncidentService = {
   },
 
   /**
-   * Accepts assigned emergency incident
+   * Accepts assigned emergency incident — retries up to 3x on network failure
    * Endpoint: POST /api/patrol/incidents/{id}/accept
    */
   async acceptIncident(incidentId: string): Promise<Incident | null> {
     try {
-      const res = await api.request<{ success: boolean; data: any }>(`/patrol/incidents/${incidentId}/accept`, {
-        method: 'POST',
-      });
+      const res = await withRetry(() =>
+        api.request<{ success: boolean; data: any }>(`/patrol/incidents/${incidentId}/accept`, {
+          method: 'POST',
+        })
+      );
       if (res.success && res.data) {
         return this.transformIncident(res.data);
       }
@@ -120,7 +149,7 @@ export const patrolIncidentService = {
   },
 
   /**
-   * Resolves emergency incident with outcome summary
+   * Resolves emergency incident with outcome summary — retries up to 3x on network failure
    * Endpoint: POST /api/patrol/incidents/{id}/resolve
    */
   async resolveIncident(
@@ -136,15 +165,18 @@ export const patrolIncidentService = {
       'Other': 'OTHER',
     };
     const outcomeCode = outcomeMap[outcome] || outcome || 'OTHER';
+    const body = JSON.stringify({
+      resolution_summary: summary,
+      resolution_outcome: outcomeCode,
+    });
 
     try {
-      const res = await api.request<{ success: boolean; data: any }>(`/patrol/incidents/${incidentId}/resolve`, {
-        method: 'POST',
-        body: JSON.stringify({
-          resolution_summary: summary,
-          resolution_outcome: outcomeCode,
-        }),
-      });
+      const res = await withRetry(() =>
+        api.request<{ success: boolean; data: any }>(`/patrol/incidents/${incidentId}/resolve`, {
+          method: 'POST',
+          body,
+        })
+      );
       if (res.success && res.data) {
         return this.transformIncident(res.data);
       }
@@ -170,10 +202,15 @@ export const patrolIncidentService = {
       status: data.status || 'NEW',
       latitude: Number(data.latitude),
       longitude: Number(data.longitude),
+      accuracy: data.location_accuracy ? Number(data.location_accuracy) : 10,
       locationAccuracy: data.location_accuracy ? Number(data.location_accuracy) : 10,
       description: data.description || '',
+      photoUrl: data.photo_url || data.photoUrl || undefined,
+      videoUrl: data.video_url || data.videoUrl || undefined,
+      distanceKm: data.distance_km !== undefined ? Number(data.distance_km) : undefined,
       citizenId: String(citizen.id || data.citizen_id || ''),
       citizenName: citizen.full_name || citizen.name || data.citizen_name || 'Citizen Informant',
+      contactNumber: citizen.mobile_number || data.citizen_mobile || '',
       citizenMobile: citizen.mobile_number || data.citizen_mobile || '',
       assignedPatrolId: assignedPatrol.id ? String(assignedPatrol.id) : undefined,
       assignedPatrolBadge: assignedPatrol.badge_number || assignedPatrol.badgeNumber,
@@ -181,6 +218,7 @@ export const patrolIncidentService = {
       assignedStationId: assignedStation.id ? String(assignedStation.id) : undefined,
       assignedStationName: assignedStation.station_name || assignedStation.stationName,
       timestamp: data.reported_at || data.created_at || new Date().toISOString(),
-    } as Incident;
+      statusHistory: [],
+    } as unknown as Incident;
   }
 };

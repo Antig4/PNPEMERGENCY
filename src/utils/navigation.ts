@@ -1,4 +1,6 @@
-import { Router } from 'expo-router';
+import { router } from 'expo-router';
+
+type Router = typeof router;
 
 export const handleSafeBack = (router: Router, fallbackPath: string = '/home') => {
   try {

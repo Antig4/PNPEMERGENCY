@@ -3,8 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { stationService } from '../services/stationService';
 import { Incident, PatrolOfficer } from '../types';
-import { ShieldAlert, RefreshCw, ChevronLeft, Clock, MapPin, User, Car, CheckCircle2, Shield, Building2, AlertTriangle, Send } from 'lucide-react';
+import { ShieldAlert, RefreshCw, ChevronLeft, Clock, MapPin, User, Car, CheckCircle2, Shield, Building2, AlertTriangle, Send, Siren } from 'lucide-react';
 import { NotificationToast } from '../components/NotificationToast';
+import { alertAudioService } from '../services/alertAudioService';
 
 const EMERGENCY_LABELS: Record<string, string> = {
   CRIME_POLICE: 'Crime / Police',
@@ -51,6 +52,7 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [isDispatching, setIsDispatching] = useState(false);
+  const [isReceiving, setIsReceiving] = useState(false);
   const [selectedPatrolId, setSelectedPatrolId] = useState<string>('');
   const [toast, setToast] = useState<{ id: string; type: 'SUCCESS' | 'INFO' | 'WARNING' | 'ERROR'; title: string; message: string } | null>(null);
   const [previewMedia, setPreviewMedia] = useState<{ type: 'photo' | 'video'; url: string; timestamp: string; lat: number; lng: number } | null>(null);
@@ -108,6 +110,27 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
       });
     } finally {
       setIsDispatching(false);
+    }
+  };
+
+  const handleReceive = async () => {
+    if (!incident) return;
+    setIsReceiving(true);
+    try {
+      alertAudioService.stopAlert();
+      const updated = await stationService.receiveIncident(incident.id);
+      setIncident(updated);
+      setToast({
+        id: String(Date.now()),
+        type: 'SUCCESS',
+        title: 'Emergency Report Received',
+        message: 'Incident officially acknowledged. Station alert sound turned off.',
+      });
+    } catch (e: any) {
+      alertAudioService.stopAlert();
+      console.error('Receive incident failed:', e);
+    } finally {
+      setIsReceiving(false);
     }
   };
 
@@ -197,6 +220,31 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
               </span>
             ) : null}
           </div>
+
+          {/* Incoming Citizen Report Receipt Card */}
+          {incident.status === 'NEW' && (
+            <div className="mt-4 bg-gradient-to-r from-red-650 to-rose-600 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white border border-red-400 shadow-xl">
+              <div className="flex items-center gap-3">
+                <Siren className="w-5 h-5 text-yellow-300 animate-bounce shrink-0" />
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider text-yellow-200">
+                    Incoming Emergency Report Awaiting Receipt
+                  </p>
+                  <p className="text-[11px] text-white/90">
+                    Click Receive Report to acknowledge this report and silence the station alert alarm.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={handleReceive}
+                disabled={isReceiving}
+                className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-yellow-300 active:scale-95 text-red-900 font-black text-xs shadow-lg transition-all shrink-0 disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-4 h-4 text-red-700" />
+                <span>{isReceiving ? 'RECEIVING...' : 'RECEIVE REPORT'}</span>
+              </button>
+            </div>
+          )}
 
           {/* Citizen Description */}
           {incident.description && (

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
 import { stationService } from '../services/stationService';
+import { getStationLogo } from '../utils/stationLogo';
 import { Building2, Phone, MapPin, RefreshCw, Car, ShieldAlert } from 'lucide-react';
 
 export const StationProfile: React.FC = () => {
@@ -56,9 +57,18 @@ export const StationProfile: React.FC = () => {
             {/* Station Info */}
             {station && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <Building2 className="w-4 h-4 text-indigo-400" />
-                  <h3 className="text-sm font-black text-white">Assigned Police Station</h3>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-indigo-400" />
+                    <h3 className="text-sm font-black text-white">Assigned Police Station</h3>
+                  </div>
+                  <div className="w-10 h-10 rounded-xl bg-slate-800/80 border border-slate-700/80 p-0.5 flex items-center justify-center shrink-0 shadow">
+                    <img
+                      src={getStationLogo(station?.station_code, station?.station_name || station?.name)}
+                      alt={station?.station_name || 'Station'}
+                      className="w-full h-full object-contain drop-shadow"
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4">

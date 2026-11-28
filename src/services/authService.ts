@@ -1,4 +1,5 @@
 import { User, LoginDTO, RegisterDTO, AuthResponse } from '../types/auth';
+import { PatrolOfficer } from '../types/patrol';
 import { storage } from '../utils/storage';
 import { api } from './api';
 
@@ -107,10 +108,25 @@ export const authService = {
       // Store unified auth token under both keys so API calls work for both roles
       await this.saveSession(token, user);
 
-      // If patrol officer, also save the patrol-specific data
+      // If patrol officer, map and save the patrol-specific data
       if (patrol_officer && user.role === 'PATROL_OFFICER') {
+        const officer: PatrolOfficer = {
+          id: String(patrol_officer.id),
+          badgeNumber: patrol_officer.badge_number,
+          name: patrol_officer.patrol_unit_name || u.full_name || 'Patrol Unit',
+          rank: 'Police Officer',
+          unitName: patrol_officer.patrol_unit_name,
+          patrol_unit_name: patrol_officer.patrol_unit_name,
+          stationName: patrol_officer.police_station?.station_name || 'Police Station 1',
+          contactNumber: u.mobile_number || patrol_officer.contact_number || '',
+          role: 'PATROL_OFFICER',
+          status: patrol_officer.availability_status || 'AVAILABLE',
+          latitude: Number(patrol_officer.current_latitude || 8.9482),
+          longitude: Number(patrol_officer.current_longitude || 125.5412),
+          updatedAt: new Date().toISOString(),
+        };
         await storage.setItem('patrol_auth_token', token);
-        await storage.setItem('patrol_auth_user', JSON.stringify(patrol_officer));
+        await storage.setItem('patrol_auth_user', JSON.stringify(officer));
       }
 
       return { token, user };

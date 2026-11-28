@@ -7,6 +7,7 @@ interface HeaderProps {
   onRefresh?: () => void;
   isRefreshing?: boolean;
   lastUpdated?: Date;
+  action?: React.ReactNode;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -15,6 +16,7 @@ export const Header: React.FC<HeaderProps> = ({
   onRefresh,
   isRefreshing = false,
   lastUpdated,
+  action,
 }) => {
   return (
     <header className="h-16 bg-slate-900/80 backdrop-blur-md border-b border-slate-800 px-6 flex items-center justify-between sticky top-0 z-40 select-none">
@@ -25,9 +27,9 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3">
         {/* Real-time Status Badge */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
           <span>LIVE MONITORED</span>
         </div>
@@ -45,9 +47,12 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
+        {/* Action element (e.g. + Add Police Station) */}
+        {action}
+
         {/* Timestamp */}
         {lastUpdated && (
-          <span className="text-[11px] font-mono text-slate-500 hidden sm:inline">
+          <span className="text-[11px] font-mono text-slate-500 hidden md:inline">
             Updated: {lastUpdated.toLocaleTimeString()}
           </span>
         )}

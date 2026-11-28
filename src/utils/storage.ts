@@ -4,14 +4,16 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const storage = {
   async getItem(key: string): Promise<string | null> {
+    if (Platform.OS === 'web' && typeof window === 'undefined') {
+      return null;
+    }
     try {
       if (Platform.OS === 'web') {
         return await AsyncStorage.getItem(key);
       }
       return await SecureStore.getItemAsync(key);
     } catch (e) {
-      console.warn(`[Storage] Failed to get item for key "${key}":`, e);
-      return await AsyncStorage.getItem(key);
+      return null;
     }
   },
 

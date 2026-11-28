@@ -12,6 +12,7 @@ import {
   ActivityIndicator,
   ScrollView,
 } from 'react-native';
+import { CameraView, CameraType, FlashMode as ExpoFlashMode, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
 import {
   X,
   Camera,
@@ -65,6 +66,10 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
   initialMode = 'PHOTO',
   existingEvidence = [],
 }) => {
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [microphonePermission, requestMicrophonePermission] = useMicrophonePermissions();
+  const cameraRef = useRef<CameraView | null>(null);
+
   const [activeMode, setActiveMode] = useState<CameraMode>(initialMode);
   const [flashMode, setFlashMode] = useState<FlashMode>('OFF');
   const [isNightMode, setIsNightMode] = useState<boolean>(false);
@@ -74,6 +79,7 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
   // Permissions & Stream State
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [cameraMountError, setCameraMountError] = useState<string | null>(null);
 
   // Recording State
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -94,14 +100,20 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
   useEffect(() => {
     if (visible) {
       setCapturedItems(existingEvidence);
-      initCameraStream();
+      if (Platform.OS === 'web') {
+        initCameraStream();
+      } else {
+        if (cameraPermission && !cameraPermission.granted && cameraPermission.canAskAgain) {
+          requestCameraPermission().catch(() => {});
+        }
+      }
     } else {
       stopCameraStream();
     }
     return () => {
       stopCameraStream();
     };
-  }, [visible, facingMode]);
+  }, [visible, facingMode, cameraPermission?.granted]);
 
   // Handle Recording Timer
   useEffect(() => {
@@ -172,7 +184,7 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
     });
   };
 
-  const handleCapturePhoto = () => {
+  const handleCapturePhoto = async () => {
     let photoUri = '';
     if (Platform.OS === 'web' && videoRef.current) {
       const videoEl = videoRef.current;
@@ -190,10 +202,16 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
       }
     }
 
-    if (!photoUri) {
-      // Fallback placeholder photo URI for simulation environment
-      photoUri = 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80';
+    if (Platform.OS !== 'web' && cameraRef.current) {
+      try {
+        const photo = await cameraRef.current.takePictureAsync({ quality: 0.85 });
+        photoUri = photo?.uri ?? '';
+      } catch (e) {
+        console.warn('takePictureAsync error:', e);
+      }
     }
+
+    if (!photoUri) return;
 
     const newItem: CapturedEvidenceItem = {
       id: `EV-${Date.now()}`,
@@ -208,7 +226,7 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
     setCurrentPreview(newItem);
   };
 
-  const handleStartRecording = () => {
+  const handleStartRecording = async () => {
     if (Platform.OS === 'web' && streamRef.current && typeof MediaRecorder !== 'undefined') {
       try {
         recordedChunksRef.current = [];
@@ -237,34 +255,45 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
         setIsRecording(true);
       } catch (e) {
         console.warn('MediaRecorder error:', e);
-        fallbackSimulatedVideoRecording();
       }
-    } else {
-      fallbackSimulatedVideoRecording();
+    }
+
+    if (Platform.OS !== 'web' && cameraRef.current) {
+      try {
+        if (microphonePermission && !microphonePermission.granted && microphonePermission.canAskAgain) {
+          await requestMicrophonePermission().catch(() => {});
+        }
+        setIsRecording(true);
+        const video = await cameraRef.current.recordAsync({ maxDuration: 60 });
+        // onstop equivalent: video is returned when recording finishes
+        const newItem: CapturedEvidenceItem = {
+          id: `EV-${Date.now()}`,
+          type: 'video',
+          uri: video?.uri ?? '',
+          timestamp: new Date().toLocaleTimeString(),
+          latitude: location?.latitude,
+          longitude: location?.longitude,
+          accuracy: location?.accuracy != null ? location.accuracy : undefined,
+        };
+        setCurrentPreview(newItem);
+        setIsRecording(false);
+      } catch (e) {
+        console.warn('recordAsync error:', e);
+        setIsRecording(false);
+      }
     }
   };
 
-  const fallbackSimulatedVideoRecording = () => {
-    setIsRecording(true);
-  };
-
   const handleStopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-    } else {
-      setIsRecording(false);
-      // Simulated video sample fallback
-      const newItem: CapturedEvidenceItem = {
-        id: `EV-${Date.now()}`,
-        type: 'video',
-        uri: 'https://assets.mixkit.co/videos/preview/mixkit-police-car-lights-flashing-at-night-42232-large.mp4',
-        timestamp: new Date().toLocaleTimeString(),
-        latitude: location?.latitude || 8.9475,
-        longitude: location?.longitude || 125.5406,
-        accuracy: location?.accuracy || 8,
-      };
-      setCurrentPreview(newItem);
+    if (Platform.OS === 'web') {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+        setIsRecording(false);
+      }
+    }
+
+    if (Platform.OS !== 'web' && cameraRef.current) {
+      cameraRef.current.stopRecording();
     }
   };
 
@@ -374,10 +403,64 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
               />
             </div>
           ) : (
-            <View style={styles.simulatedCameraFeed}>
-              <Camera color="#334155" size={64} />
-              <Text style={styles.simulatedFeedText}>EMERGENCY CAMERA STREAM ACTIVE</Text>
-            </View>
+            (() => {
+              if (cameraMountError) {
+                return (
+                  <View style={styles.permissionErrorOverlay}>
+                    <ShieldAlert color="#EF4444" size={48} />
+                    <Text style={styles.permissionTitle}>Camera Error</Text>
+                    <Text style={styles.permissionMsg}>{cameraMountError}</Text>
+                    <TouchableOpacity
+                      style={styles.permissionRetryBtn}
+                      onPress={() => setCameraMountError(null)}
+                    >
+                      <Text style={styles.permissionRetryText}>RETRY CAMERA</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.permissionCancelBtn} onPress={handleCloseAttempt}>
+                      <Text style={styles.permissionCancelText}>CANCEL</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              }
+              if (!cameraPermission) {
+                return (
+                  <View style={[StyleSheet.absoluteFill, styles.permissionLoadingCenter]}>
+                    <ActivityIndicator color="#38BDF8" size="large" />
+                  </View>
+                );
+              }
+              if (!cameraPermission.granted) {
+                return (
+                  <View style={styles.permissionErrorOverlay}>
+                    <ShieldAlert color="#EF4444" size={48} />
+                    <Text style={styles.permissionTitle}>Camera Permission Required</Text>
+                    <Text style={styles.permissionMsg}>
+                      PNP EmergencyLink requires camera access to capture emergency evidence for responding officers.
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.permissionRetryBtn}
+                      onPress={() => requestCameraPermission().catch(() => {})}
+                    >
+                      <Text style={styles.permissionRetryText}>GRANT PERMISSION</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.permissionCancelBtn} onPress={handleCloseAttempt}>
+                      <Text style={styles.permissionCancelText}>CANCEL</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              }
+              return (
+                <CameraView
+                  ref={cameraRef}
+                  style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]}
+                  facing={facingMode === 'user' ? 'front' : 'back'}
+                  flash={flashMode === 'ON' ? 'on' : flashMode === 'AUTO' ? 'auto' : 'off'}
+                  mode={activeMode === 'VIDEO' ? 'video' : 'picture'}
+                  zoom={zoomLevel === '2x' ? 0.3 : zoomLevel === '3x' ? 0.6 : 0}
+                  onMountError={(e) => setCameraMountError(e?.message || 'Camera hardware failed to initialize')}
+                />
+              );
+            })()
           )}
 
           {/* Flash Indicator Overlay */}
@@ -660,16 +743,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     position: 'relative',
   },
-  simulatedCameraFeed: {
-    alignItems: 'center',
+  permissionLoadingCenter: {
     justifyContent: 'center',
-    gap: 12,
-  },
-  simulatedFeedText: {
-    color: '#64748B',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 1,
+    alignItems: 'center',
   },
   flashBadge: {
     position: 'absolute',
@@ -691,7 +767,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   nightVisionOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...(StyleSheet.absoluteFill as object),
     backgroundColor: 'rgba(16, 185, 129, 0.08)',
     borderWidth: 2,
     borderColor: 'rgba(16, 185, 129, 0.3)',
@@ -721,7 +797,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   previewContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...(StyleSheet.absoluteFill as object),
     backgroundColor: '#000000',
     justifyContent: 'center',
     alignItems: 'center',
@@ -805,7 +881,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   permissionErrorOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...(StyleSheet.absoluteFill as object),
     backgroundColor: '#0F172A',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1091,7 +1167,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   helpModalOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...(StyleSheet.absoluteFill as object),
     backgroundColor: 'rgba(0,0,0,0.85)',
     alignItems: 'center',
     justifyContent: 'center',

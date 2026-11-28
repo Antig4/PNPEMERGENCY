@@ -42,6 +42,7 @@ class StationController extends Controller
      */
     public function dashboard(Request $request)
     {
+        PatrolOfficer::autoOfflineStale();
         $stationId = $this->resolveStationId($request);
 
         if (!$stationId) {
@@ -193,6 +194,7 @@ class StationController extends Controller
      */
     public function patrols(Request $request)
     {
+        PatrolOfficer::autoOfflineStale();
         $stationId = $this->resolveStationId($request);
 
         if (!$stationId) {
@@ -289,4 +291,101 @@ class StationController extends Controller
             'data' => new IncidentResource($incident),
         ]);
     }
+
+    /**
+     * Get INCOMING (unacknowledged) incidents for the station alert system.
+     * Returns NEW or NOTIFIED incidents that have NOT been explicitly received
+     * by the station desk (i.e. accepted_at IS NULL and no patrol has accepted).
+     */
+    public function incomingAlerts(Request $request)
+    {
+        $user = $request->user();
+        $stationId = $this->resolveStationId($request);
+
+        $query = Incident::with(['citizen', 'assignedPatrol.user', 'assignedStation'])
+            ->whereIn('status', [Incident::STATUS_NEW, Incident::STATUS_NOTIFIED])
+            ->whereNull('accepted_at');
+
+        if ($user->isStationUser()) {
+            if (!$stationId) {
+                return response()->json(['success' => false, 'message' => 'No station assigned to this account.'], 403);
+            }
+            $query->where(function ($q) use ($stationId) {
+                $q->where('assigned_station_id', $stationId)
+                  ->orWhereNull('assigned_station_id');
+            });
+        } elseif ($user->isAdmin()) {
+            if ($request->has('station_id') && $request->input('station_id')) {
+                $sId = (int) $request->input('station_id');
+                $query->where(function ($q) use ($sId) {
+                    $q->where('assigned_station_id', $sId)
+                      ->orWhereNull('assigned_station_id');
+                });
+            }
+            // If no station_id specified, admin sees all incoming unaccepted alerts
+        }
+
+        $incidents = $query->orderBy('reported_at', 'desc')->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => IncidentResource::collection($incidents),
+        ]);
+    }
+
+    /**
+     * Mark an incident as received and acknowledged by the police station desk.
+     */
+    public function receiveIncident(Request $request, $id)
+    {
+        $stationId = $this->resolveStationId($request);
+        $incident = Incident::find($id);
+
+        if (!$incident) {
+            return response()->json(['success' => false, 'message' => 'Incident not found.'], 404);
+        }
+
+        if ($request->user()->isStationUser() && $incident->assigned_station_id !== null && (int)$incident->assigned_station_id !== (int)$stationId) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized access: Incident belongs to another police station.'], 403);
+        }
+
+        $oldStatus = $incident->status;
+
+        // If status is NEW, update to NOTIFIED (acknowledged by station desk)
+        if ($incident->status === Incident::STATUS_NEW) {
+            $incident->status = Incident::STATUS_NOTIFIED;
+        }
+
+        // Stamp accepted_at so it no longer appears in the alert queue
+        if (!$incident->accepted_at) {
+            $incident->accepted_at = now();
+        }
+
+        // Assign station if not already assigned
+        if (!$incident->assigned_station_id) {
+            $incident->assigned_station_id = $stationId;
+        }
+
+        $incident->save();
+
+        if ($oldStatus !== $incident->status) {
+            IncidentStatusHistory::create([
+                'incident_id' => $incident->id,
+                'changed_by_user_id' => $request->user()->id,
+                'old_status' => $oldStatus,
+                'new_status' => $incident->status,
+                'remarks' => 'Emergency report officially received and acknowledged by Police Station Desk.',
+                'created_at' => now(),
+            ]);
+        }
+
+        $incident->load(['citizen', 'assignedPatrol.user', 'assignedStation', 'statusHistory']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Emergency report officially received and acknowledged.',
+            'data' => new IncidentResource($incident),
+        ]);
+    }
 }
+

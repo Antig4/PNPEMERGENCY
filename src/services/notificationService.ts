@@ -6,6 +6,8 @@ export interface SystemNotification {
   data?: any;
   timestamp: string;
   read: boolean;
+  incidentId?: string;
+  referenceNumber?: string;
 }
 
 export const notificationService = {

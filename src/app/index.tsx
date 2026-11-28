@@ -18,19 +18,30 @@ export default function IndexScreen() {
   const { isAuthenticated, isLoading, user } = useAuth();
 
   useEffect(() => {
-    if (isLoading) return;
+    let hasNavigated = false;
 
-    if (isAuthenticated && user) {
-      if (user.role === 'PATROL_OFFICER') {
-        router.replace('/patrol/dashboard');
-      } else if (user.role === 'CITIZEN') {
-        router.replace('/home');
+    const navigate = () => {
+      if (hasNavigated) return;
+      hasNavigated = true;
+      if (isAuthenticated && user) {
+        if (user.role === 'PATROL_OFFICER') {
+          router.replace('/patrol/dashboard');
+        } else if (user.role === 'CITIZEN') {
+          router.replace('/home');
+        } else {
+          router.replace('/login');
+        }
       } else {
-        // ADMIN or unknown role → not allowed on mobile, send to login
         router.replace('/login');
       }
+    };
+
+    if (!isLoading) {
+      navigate();
     } else {
-      router.replace('/login');
+      // Safety watchdog: max 1.2s on splash, then advance to avoid hanging
+      const timer = setTimeout(navigate, 1200);
+      return () => clearTimeout(timer);
     }
   }, [isLoading, isAuthenticated, user]);
 

@@ -42,6 +42,47 @@ class PatrolOfficer extends Model
         return $this->availability_status === self::STATUS_AVAILABLE;
     }
 
+    /**
+     * Restore officer to AVAILABLE if actively logged in and heartbeating; otherwise OFFLINE.
+     */
+    public function releaseToAvailableOrOffline(): void
+    {
+        $isLoggedIn = $this->user && $this->user->tokens()->exists();
+        $isRecent = $this->location_updated_at && $this->location_updated_at->gt(now()->subMinutes(3));
+        $this->availability_status = ($isLoggedIn && $isRecent) ? self::STATUS_AVAILABLE : self::STATUS_OFFLINE;
+        $this->save();
+    }
+
+    /**
+     * Auto-offline stale patrol officers whose last heartbeat/location update is older than $minutes,
+     * or whose user has no active authentication token (i.e. logged out).
+     * Only affects officers in AVAILABLE status (never interrupts active RESPONDING / ON_SCENE).
+     */
+    public static function autoOfflineStale(int $minutes = 3): int
+    {
+        $cutoff = now()->subMinutes($minutes);
+        $affected = static::where('availability_status', self::STATUS_AVAILABLE)
+            ->where(function ($q) use ($cutoff) {
+                $q->whereNull('location_updated_at')
+                  ->orWhere('location_updated_at', '<', $cutoff);
+            })
+            ->update(['availability_status' => self::STATUS_OFFLINE]);
+
+        // Also offline any officer who has no active personal access tokens (logged out)
+        $availableOfficers = static::where('availability_status', self::STATUS_AVAILABLE)
+            ->with('user.tokens')
+            ->get();
+
+        foreach ($availableOfficers as $officer) {
+            if (!$officer->user || $officer->user->tokens->isEmpty()) {
+                $officer->update(['availability_status' => self::STATUS_OFFLINE]);
+                $affected++;
+            }
+        }
+
+        return $affected;
+    }
+
     // Relationships
     public function user(): BelongsTo
     {

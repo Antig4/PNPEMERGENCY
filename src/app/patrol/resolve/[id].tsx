@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, CheckCircle2 } from 'lucide-react-native';
 import { usePatrolAuth } from '../../../context/PatrolAuthContext';
 import { handleSafeBack } from '../../../utils/navigation';
+import { ResolutionOutcome } from '../../../types/patrol';
 
 export default function ResolveIncidentScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -12,7 +13,7 @@ export default function ResolveIncidentScreen() {
   const { resolveIncident } = usePatrolAuth();
 
   const [summary, setSummary] = useState<string>('');
-  const [outcome, setOutcome] = useState<string>('Resolved');
+  const [outcome, setOutcome] = useState<ResolutionOutcome>('Resolved');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -23,7 +24,7 @@ export default function ResolveIncidentScreen() {
     setIsSubmitting(true);
     try {
       const incidentId = id || '1';
-      await resolveIncident(incidentId, summary.trim(), outcome.trim() || 'Resolved');
+      await resolveIncident(incidentId, summary.trim(), outcome);
       router.replace('/patrol/history' as any);
     } catch (e: any) {
       setErrorMsg(e?.message || 'Failed to submit resolution.');

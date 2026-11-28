@@ -44,11 +44,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const session = await authService.getSavedSession();
       if (session) {
         setUser(session.user);
-        // Only fetch active incident for citizen role
-        if (session.user.role === 'CITIZEN') {
-          const active = await incidentService.getActiveIncident();
-          setActiveIncident(active);
-        }
       }
     } catch (e) {
       console.warn('[AuthProvider] initAuth error:', e);

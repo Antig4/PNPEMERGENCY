@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { getStationLogo } from '../utils/stationLogo';
 
 export const Sidebar: React.FC = () => {
   const { user, isAdmin, isStationUser, logout } = useAuth();
@@ -62,26 +63,37 @@ export const Sidebar: React.FC = () => {
   return (
     <aside className="w-64 bg-slate-900 border-r border-slate-800 flex flex-col justify-between select-none">
       <div>
-        {/* Brand Header */}
-        <div className="px-6 py-5 border-b border-slate-800 flex items-center gap-3">
-          <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shadow-lg ${iconBg}`}>
-            {isStationUser ? <Building2 className="w-6 h-6" /> : <Shield className="w-6 h-6" />}
+        {/* Brand Header with Official Seal */}
+        <div className="px-5 py-5 border-b border-slate-800 flex items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl border border-blue-500/40 bg-gradient-to-br from-slate-800/90 to-slate-900/90 p-1 flex items-center justify-center shadow-lg shadow-blue-500/10 shrink-0">
+            <img
+              src={isStationUser ? getStationLogo(user?.station?.station_code, stationName) : "/stations/command-center.png"}
+              alt="Butuan City Police Office"
+              className="w-full h-full object-contain drop-shadow"
+            />
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h1 className="text-base font-black text-white tracking-wide">PNP EmergencyLink</h1>
-            </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[15px] font-black text-white tracking-tight leading-tight">PNP EmergencyLink</h1>
             <p className={`text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 ${roleColor}`}>
-              <Radio className="w-3 h-3 animate-pulse text-emerald-400" /> {roleLabel}
+              <Radio className="w-3 h-3 animate-pulse text-emerald-400 shrink-0" /> {roleLabel}
             </p>
           </div>
         </div>
 
         {/* Station Name Banner (for Station Users) */}
         {isStationUser && stationName && (
-          <div className="mx-4 mt-3 px-3 py-2 rounded-xl bg-indigo-600/10 border border-indigo-500/20">
-            <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider">Assigned Station</p>
-            <p className="text-xs font-bold text-white mt-0.5 leading-tight">{stationName}</p>
+          <div className="mx-4 mt-3 px-3 py-2.5 rounded-xl bg-indigo-600/10 border border-indigo-500/20 flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-slate-800/80 p-0.5 border border-indigo-500/30 flex items-center justify-center shrink-0">
+              <img
+                src={getStationLogo(user?.station?.station_code, stationName)}
+                alt={stationName}
+                className="w-full h-full object-contain drop-shadow"
+              />
+            </div>
+            <div className="overflow-hidden flex-1">
+              <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider">Assigned Station</p>
+              <p className="text-xs font-bold text-white mt-0.5 leading-tight truncate">{stationName}</p>
+            </div>
           </div>
         )}
 

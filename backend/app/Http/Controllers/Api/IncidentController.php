@@ -37,26 +37,52 @@ class IncidentController extends Controller
 
         $citizen = $request->user();
 
-        // Process photo evidence file upload if present
-        $photoUrl = $request->input('photo_url');
+        // Process photo evidence file upload or string/data URI if present
+        $photoUrl = $request->input('photo_url') ?: ($request->input('photo') && is_string($request->input('photo')) ? $request->input('photo') : null);
         if ($request->hasFile('photo')) {
             $path = $request->file('photo')->store('evidence/photos', 'public');
             $photoUrl = asset('storage/' . $path);
         }
 
-        // Process video evidence file upload if present
-        $videoUrl = $request->input('video_url');
+        // Process video evidence file upload or string/data URI if present
+        $videoUrl = $request->input('video_url') ?: ($request->input('video') && is_string($request->input('video')) ? $request->input('video') : null);
         if ($request->hasFile('video')) {
             $path = $request->file('video')->store('evidence/videos', 'public');
             $videoUrl = asset('storage/' . $path);
         }
 
-        // Enforce evidence requirement: At least ONE photo OR video must be present
-        if (empty($photoUrl) && empty($videoUrl)) {
+        // Decode base64 image data URI if provided to persist as file on disk
+        if ($photoUrl && preg_match('/^data:image\/(\w+);base64,/', $photoUrl, $matches)) {
+            $imageType = strtolower($matches[1]);
+            $imageData = base64_decode(substr($photoUrl, strpos($photoUrl, ',') + 1));
+            if ($imageData !== false) {
+                $filename = 'evidence/photos/' . uniqid('photo_') . '.' . ($imageType === 'jpeg' ? 'jpg' : $imageType);
+                \Illuminate\Support\Facades\Storage::disk('public')->put($filename, $imageData);
+                $photoUrl = asset('storage/' . $filename);
+            }
+        }
+
+        // Decode base64 video data URI if provided to persist as file on disk
+        if ($videoUrl && preg_match('/^data:video\/(\w+);base64,/', $videoUrl, $matches)) {
+            $videoType = strtolower($matches[1]);
+            $videoData = base64_decode(substr($videoUrl, strpos($videoUrl, ',') + 1));
+            if ($videoData !== false) {
+                $filename = 'evidence/videos/' . uniqid('video_') . '.' . $videoType;
+                \Illuminate\Support\Facades\Storage::disk('public')->put($filename, $videoData);
+                $videoUrl = asset('storage/' . $filename);
+            }
+        }
+
+        $description = trim($validated['description'] ?? '');
+        $hasDescription = !empty($description);
+        $hasEvidence = !empty($photoUrl) || !empty($videoUrl);
+
+        // Validation: A report must have a description and/or valid captured evidence
+        if (!$hasDescription && !$hasEvidence) {
             return response()->json([
                 'success' => false,
-                'message' => 'EVIDENCE REQUIRED: Please capture at least one photo or video before submitting your emergency report.',
-                'code' => 'EVIDENCE_REQUIRED',
+                'message' => 'Please provide an incident description or attach photo/video evidence.',
+                'code' => 'DESCRIPTION_OR_EVIDENCE_REQUIRED',
             ], 422);
         }
 
@@ -74,36 +100,38 @@ class IncidentController extends Controller
             $reviewNote = "Duplicate warning: Authenticated citizen submitted multiple emergency alerts within 2 minutes.";
         }
 
-        // 2. Generate unique server reference number & create incident
-        $refNumber = Incident::generateReferenceNumber();
+        return DB::transaction(function () use ($citizen, $validated, $photoUrl, $videoUrl, $flagged, $reviewNote) {
+            // 2. Generate unique server reference number & create incident
+            $refNumber = Incident::generateReferenceNumber();
 
-        $incident = Incident::create([
-            'reference_number' => $refNumber,
-            'citizen_id' => $citizen->id,
-            'emergency_type' => $validated['emergency_type'],
-            'description' => $validated['description'] ?? null,
-            'latitude' => $validated['latitude'],
-            'longitude' => $validated['longitude'],
-            'location_accuracy' => $validated['location_accuracy'] ?? null,
-            'photo_url' => $photoUrl,
-            'video_url' => $videoUrl,
-            'reported_at' => now(),
-            'status' => Incident::STATUS_NEW,
-            'flagged_for_review' => $flagged,
-            'review_note' => $reviewNote,
-        ]);
+            $incident = Incident::create([
+                'reference_number' => $refNumber,
+                'citizen_id' => $citizen->id,
+                'emergency_type' => $validated['emergency_type'],
+                'description' => $validated['description'] ?? null,
+                'latitude' => $validated['latitude'],
+                'longitude' => $validated['longitude'],
+                'location_accuracy' => $validated['location_accuracy'] ?? null,
+                'photo_url' => $photoUrl,
+                'video_url' => $videoUrl,
+                'reported_at' => now(),
+                'status' => Incident::STATUS_NEW,
+                'flagged_for_review' => $flagged,
+                'review_note' => $reviewNote,
+            ]);
 
-        // 3. Server-authoritative GIS dispatch
-        $dispatchResult = $this->dispatchService->dispatch($incident);
+            // 3. Server-authoritative GIS dispatch
+            $dispatchResult = $this->dispatchService->dispatch($incident);
 
-        $incident->load(['citizen', 'patrolOfficer.user', 'policeStation', 'assignedPatrol.user', 'assignedStation', 'statusHistory']);
+            $incident->load(['citizen', 'patrolOfficer.user', 'policeStation', 'assignedPatrol.user', 'assignedStation', 'statusHistory']);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Emergency report created successfully.',
-            'data' => new IncidentResource($incident),
-            'dispatch_result' => $dispatchResult,
-        ], 201);
+            return response()->json([
+                'success' => true,
+                'message' => 'Emergency report created successfully.',
+                'data' => new IncidentResource($incident),
+                'dispatch_result' => $dispatchResult,
+            ], 201);
+        });
     }
 
     /**

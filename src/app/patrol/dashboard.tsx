@@ -202,13 +202,23 @@ export default function PatrolDashboardScreen() {
       <EmergencyDispatchModal
         notification={incomingAlert}
         onAccept={async (incId) => {
-          const accepted = await acceptIncident(incId);
-          if (accepted) {
-            router.push(`/patrol/incident/${incId}` as any);
+          try {
+            const accepted = await acceptIncident(incId);
+            if (accepted) {
+              router.push(`/patrol/incident/${incId}` as any);
+            }
+          } catch (e: any) {
+            console.warn('[Dashboard] acceptIncident caught error:', e);
+            Alert.alert('Dispatch Accept', e?.message || 'Failed to accept emergency assignment.');
           }
         }}
         onDecline={async (incId, reason, note) => {
-          await declineIncident(incId, reason, note);
+          try {
+            await declineIncident(incId, reason, note);
+          } catch (e: any) {
+            console.warn('[Dashboard] declineIncident caught error:', e);
+            Alert.alert('Dispatch Decline', e?.message || 'Failed to decline emergency assignment.');
+          }
         }}
       />
     </SafeAreaView>

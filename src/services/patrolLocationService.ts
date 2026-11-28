@@ -27,8 +27,14 @@ export const patrolLocationService = {
     };
 
     try {
-      // Prepared for Laravel API:
-      // await api.request('/patrol/location', { method: 'POST', body: JSON.stringify(payload) });
+      await api.request('/patrol/location', {
+        method: 'POST',
+        body: JSON.stringify({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracy: coords.accuracy,
+        }),
+      });
       console.log('[patrolLocationService] Location broadcast sent:', payload);
     } catch (e) {
       console.warn('[patrolLocationService] sendPatrolLocation error:', e);

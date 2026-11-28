@@ -17,6 +17,7 @@ class IncidentResource extends JsonResource
             'description' => $this->description,
             'latitude' => (float) $this->latitude,
             'longitude' => (float) $this->longitude,
+            'barangay' => \App\Services\BarangayService::getIncidentBarangay((float) $this->latitude, (float) $this->longitude, $this->description),
             'location_accuracy' => $this->location_accuracy !== null ? (float) $this->location_accuracy : null,
             'reported_at' => $this->reported_at?->toIso8601String(),
             'status' => $this->status,

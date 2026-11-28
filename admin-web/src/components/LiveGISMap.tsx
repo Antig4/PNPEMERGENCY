@@ -3,6 +3,8 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMap } from
 import L from 'leaflet';
 import { Incident, PatrolOfficer, PoliceStation } from '../types';
 import { ShieldAlert, Car, Building2, Layers, Flame, Eye, EyeOff, Activity, Filter, Info } from 'lucide-react';
+import { getStationLogo } from '../utils/stationLogo';
+import { getIncidentBarangay } from '../utils/barangay';
 
 interface LiveGISMapProps {
   incidents: Incident[];
@@ -91,8 +93,42 @@ function computeHeatmapZones(incidents: Incident[], radiusKm: number = 0.6): Hea
   });
 }
 
-// Custom Leaflet Icons via SVG HTML DivIcons
-const createMarkerIcon = (color: string, label: string, iconType: 'incident' | 'patrol' | 'station') => {
+// Custom Leaflet Icons via SVG HTML DivIcons & Official Station Badges
+const createMarkerIcon = (
+  color: string,
+  label: string,
+  iconType: 'incident' | 'patrol' | 'station',
+  logoUrl?: string
+) => {
+  // Use official station insignia badge if available
+  if (iconType === 'station' && logoUrl) {
+    return L.divIcon({
+      className: 'custom-leaflet-marker station-marker',
+      html: `
+        <div style="
+          background: radial-gradient(circle, #1E293B 0%, #0F172A 100%);
+          width: 44px;
+          height: 44px;
+          border-radius: 50%;
+          border: 2.5px solid #3B82F6;
+          box-shadow: 0 4px 14px rgba(0,0,0,0.65);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          overflow: hidden;
+          transition: transform 0.2s ease;
+          padding: 3px;
+        ">
+          <img src="${logoUrl}" alt="${label}" style="width: 100%; height: 100%; object-fit: contain; display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.4));" />
+        </div>
+      `,
+      iconSize: [40, 40],
+      iconAnchor: [20, 20],
+      popupAnchor: [0, -22],
+    });
+  }
+
   let iconSvg = '';
   if (iconType === 'incident') {
     iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
@@ -197,10 +233,10 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
         scrollWheelZoom={true}
         className="w-full h-full"
       >
-        {/* OpenStreetMap Dark CartoDB Tiles */}
+        {/* OpenStreetMap Tiles (free, no API key required) */}
         <TileLayer
-          attribution='&copy; <a href="https://carto.com/">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
         {selectedIncident && (
@@ -223,7 +259,7 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
               }}
             >
               <Popup>
-                <div className="p-2 space-y-2 max-w-xs">
+                <div className="p-2 space-y-2 min-w-[280px] max-w-sm">
                   <div
                     className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider"
                     style={{ color: zone.color }}
@@ -237,8 +273,9 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
                     <p className="font-bold text-slate-400">Recent Reports in Zone:</p>
                     {zone.incidents.slice(0, 4).map((inc) => (
                       <div key={inc.id} className="flex items-center justify-between text-[11px]">
-                        <span className="font-mono text-white">{inc.referenceNumber}</span>
-                        <span className="text-slate-300">{inc.emergencyType}</span>
+                        <span className="font-mono text-white shrink-0">{inc.referenceNumber}</span>
+                        <span className="text-amber-300 font-semibold truncate">{getIncidentBarangay(inc.latitude, inc.longitude, inc.description)}</span>
+                        <span className="text-slate-300 shrink-0">{inc.emergencyType}</span>
                       </div>
                     ))}
                     {zone.incidents.length > 4 && (
@@ -252,55 +289,62 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
             </Circle>
           ))}
 
-        {/* 1. Police Station Markers */}
-        {stations.map((station) => (
-          <Marker
-            key={`station-${station.id}`}
-            position={[station.latitude, station.longitude]}
-            icon={createMarkerIcon('#2563EB', station.stationCode, 'station')}
-            eventHandlers={{
-              click: () => onSelectStation && onSelectStation(station),
-            }}
-          >
-            <Popup>
-              <div className="p-2 space-y-1.5 max-w-xs">
-                <div className="flex items-center gap-2 text-blue-400 font-bold text-xs uppercase tracking-wider">
-                  <Building2 className="w-4 h-4" /> Police Station Desk
+        {/* 1. Police Station Markers with Official Insignias */}
+        {stations.map((station) => {
+          const logo = getStationLogo(station.stationCode, station.stationName);
+          return (
+            <Marker
+              key={`station-${station.id}`}
+              position={[station.latitude, station.longitude]}
+              icon={createMarkerIcon('#2563EB', station.stationCode, 'station', logo)}
+              eventHandlers={{
+                click: () => onSelectStation && onSelectStation(station),
+              }}
+            >
+              <Popup>
+                <div className="p-2 space-y-2 max-w-xs">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-11 h-11 rounded-xl bg-slate-800/80 p-1 border border-slate-700/80 shadow-md shrink-0 flex items-center justify-center">
+                      <img src={logo} alt={station.stationName} className="w-full h-full object-contain drop-shadow" />
+                    </div>
+                    <div className="overflow-hidden">
+                      <div className="flex items-center gap-1 text-blue-400 font-bold text-[10px] uppercase tracking-wider">
+                        <Building2 className="w-3.5 h-3.5" /> Police Station Desk
+                      </div>
+                      <h4 className="text-sm font-black text-white leading-tight truncate">{station.stationName}</h4>
+                      <p className="text-[11px] text-slate-400 font-mono">{station.stationCode}</p>
+                    </div>
+                  </div>
+                  <div className="pt-2 border-t border-slate-700 text-xs text-slate-300 space-y-1">
+                    <p className="text-[11px] text-slate-400">📍 {station.address}</p>
+                    <p>Patrol Units: <strong className="text-white">{station.totalPatrols}</strong> (Available: <strong className="text-emerald-400">{station.availablePatrols}</strong>)</p>
+                    <p>Active Incidents: <strong className="text-amber-400">{station.activeIncidents}</strong></p>
+                    <p className="text-[11px] text-sky-400 font-mono mt-1 font-bold">📞 {station.contactNumber}</p>
+                  </div>
                 </div>
-                <h4 className="text-sm font-black text-white">{station.stationName}</h4>
-                <p className="text-xs text-slate-300 font-mono">{station.stationCode}</p>
-                <div className="pt-2 border-t border-slate-700 text-xs text-slate-300 space-y-1">
-                  <p>Patrol Units: <strong className="text-white">{station.totalPatrols}</strong> (Available: <strong className="text-emerald-400">{station.availablePatrols}</strong>)</p>
-                  <p>Active Incidents: <strong className="text-amber-400">{station.activeIncidents}</strong></p>
-                  <p className="text-[11px] text-slate-400 mt-1">📞 {station.contactNumber}</p>
-                </div>
-              </div>
-            </Popup>
-          </Marker>
-        ))}
+              </Popup>
+            </Marker>
+          );
+        })}
 
         {/* 2. Patrol Officer Markers */}
         {patrols
-          .filter((p) => p.availabilityStatus !== 'OFF_DUTY' && p.availabilityStatus !== 'OFFLINE')
+          .filter((p) => {
+            const status = (p.availabilityStatus || '').toUpperCase();
+            const isOnline = status === 'AVAILABLE' || status === 'RESPONDING' || status === 'ON_SCENE';
+            const isOffline = status === 'OFFLINE' || status === 'OFF_DUTY';
+            return isOnline && !isOffline && p.currentLatitude != null && p.currentLongitude != null;
+          })
           .map((patrol) => {
             const assignedInc = incidents.find(
               (inc) => inc.assignedPatrolId === patrol.id && inc.status !== 'RESOLVED' && inc.status !== 'CANCELLED'
             );
 
-            let lat = patrol.currentLatitude;
-            let lng = patrol.currentLongitude;
+            // Use the officer's exact location from their device telemetry
+            const lat = Number(patrol.currentLatitude);
+            const lng = Number(patrol.currentLongitude);
 
-            // If officer is ON_SCENE or assigned incident is ON_SCENE, place officer marker directly at incident coordinates (red marker location)
-            if (
-              (patrol.availabilityStatus === 'ON_SCENE' || assignedInc?.status === 'ON_SCENE') &&
-              assignedInc?.latitude &&
-              assignedInc?.longitude
-            ) {
-              lat = assignedInc.latitude;
-              lng = assignedInc.longitude;
-            }
-
-            if (!lat || !lng) return null;
+            if (isNaN(lat) || isNaN(lng) || !lat || !lng) return null;
 
             let color = '#10B981'; // AVAILABLE (Green)
             if (patrol.availabilityStatus === 'RESPONDING') color = '#3B82F6'; // RESPONDING (Blue)
@@ -372,8 +416,11 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
         {incidents.map((incident) => {
           if (!incident.assignedPatrolId) return null;
           const assignedPatrol = patrols.find((p) => p.id === incident.assignedPatrolId);
+          const pStatus = (assignedPatrol?.availabilityStatus || '').toUpperCase();
+          const isPatrolOnline = pStatus === 'AVAILABLE' || pStatus === 'RESPONDING' || pStatus === 'ON_SCENE';
           if (
             !assignedPatrol ||
+            !isPatrolOnline ||
             !assignedPatrol.currentLatitude ||
             !assignedPatrol.currentLongitude ||
             (incident.status !== 'RESPONDING' && incident.status !== 'ON_SCENE')

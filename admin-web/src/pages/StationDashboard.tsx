@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
 import { stationService } from '../services/stationService';
+import { getStationLogo } from '../utils/stationLogo';
 import { Incident, PatrolOfficer, StationDashboardStats } from '../types';
 import {
   ShieldAlert, Car, MapPin, CheckCircle2, Clock, AlertTriangle, Building2,
@@ -90,42 +91,42 @@ export const StationDashboard: React.FC = () => {
   const statCards = [
     {
       label: 'Active Incidents',
-      value: stats?.active_incidents ?? '—',
+      value: stats?.active_incidents ?? 'â€”',
       icon: ShieldAlert,
       color: 'text-red-400',
       bg: 'bg-red-500/10 border-red-500/20',
     },
     {
       label: 'New Reports',
-      value: stats?.new_reports ?? '—',
+      value: stats?.new_reports ?? 'â€”',
       icon: AlertTriangle,
       color: 'text-yellow-400',
       bg: 'bg-yellow-500/10 border-yellow-500/20',
     },
     {
       label: 'Responding',
-      value: stats?.responding ?? '—',
+      value: stats?.responding ?? 'â€”',
       icon: Car,
       color: 'text-indigo-400',
       bg: 'bg-indigo-500/10 border-indigo-500/20',
     },
     {
       label: 'On Scene',
-      value: stats?.on_scene ?? '—',
+      value: stats?.on_scene ?? 'â€”',
       icon: MapPin,
       color: 'text-violet-400',
       bg: 'bg-violet-500/10 border-violet-500/20',
     },
     {
       label: 'Available Patrols',
-      value: stats?.available_patrols ?? '—',
+      value: stats?.available_patrols ?? 'â€”',
       icon: CheckCircle2,
       color: 'text-emerald-400',
       bg: 'bg-emerald-500/10 border-emerald-500/20',
     },
     {
       label: 'Resolved Today',
-      value: stats?.resolved_today ?? '—',
+      value: stats?.resolved_today ?? 'â€”',
       icon: Activity,
       color: 'text-sky-400',
       bg: 'bg-sky-500/10 border-sky-500/20',
@@ -156,8 +157,12 @@ export const StationDashboard: React.FC = () => {
 
         {/* Station Identity Banner */}
         <div className="flex items-center gap-3 p-4 rounded-2xl bg-indigo-600/10 border border-indigo-500/20">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center">
-            <Building2 className="w-5 h-5 text-indigo-400" />
+          <div className="w-12 h-12 rounded-2xl bg-slate-800/80 border border-indigo-500/30 p-1 flex items-center justify-center shrink-0 shadow-md">
+            <img
+              src={getStationLogo(user?.station?.station_code, stationName)}
+              alt={stationName}
+              className="w-full h-full object-contain drop-shadow"
+            />
           </div>
           <div>
             <p className="text-xs font-bold text-indigo-400 uppercase tracking-wider">Station Dashboard</p>
@@ -234,7 +239,7 @@ export const StationDashboard: React.FC = () => {
                           )}
                           {(inc.photoUrl || inc.videoUrl) && (
                             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-                              {inc.photoUrl && inc.videoUrl ? '📎 Media' : inc.photoUrl ? '📸 Photo' : '🎥 Video'}
+                              {inc.photoUrl && inc.videoUrl ? 'ðŸ“Ž Media' : inc.photoUrl ? 'ðŸ“¸ Photo' : 'ðŸŽ¥ Video'}
                             </span>
                           )}
                         </div>
@@ -242,7 +247,7 @@ export const StationDashboard: React.FC = () => {
                         {inc.assignedPatrolName ? (
                           <p className="text-[11px] text-slate-500 mt-0.5">Patrol: {inc.assignedPatrolName}</p>
                         ) : inc.responderType === 'STATION' ? (
-                          <p className="text-[11px] text-amber-500/70 mt-0.5">⚠ Awaiting patrol dispatch from desk</p>
+                          <p className="text-[11px] text-amber-500/70 mt-0.5">âš  Awaiting patrol dispatch from desk</p>
                         ) : null}
                       </div>
                       <div className="flex items-center gap-1 text-[11px] text-slate-500 shrink-0">
@@ -300,3 +305,4 @@ export const StationDashboard: React.FC = () => {
     </div>
   );
 };
+

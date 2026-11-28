@@ -3,10 +3,11 @@ import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Modal } from 'react-native';
-import { Phone, PhoneOff, PhoneIncoming, Shield } from 'lucide-react-native';
-import { AuthProvider } from '../context/AuthContext';
-import { PatrolAuthProvider } from '../context/PatrolAuthContext';
+import { Phone, PhoneOff, PhoneIncoming, Shield, Mic, MicOff } from 'lucide-react-native';
+import { AuthProvider, useAuth } from '../context/AuthContext';
+import { PatrolAuthProvider, usePatrolAuth } from '../context/PatrolAuthContext';
 import { callBridgeService, CallBridgeEvent } from '../services/callBridgeService';
+import { realtimeVoiceService } from '../services/realtimeVoiceService';
 
 /**
  * IncomingCallBanner — rendered always in the layout tree.
@@ -17,7 +18,10 @@ function IncomingCallBanner() {
   const [call, setCall] = useState<CallBridgeEvent | null>(null);
   const [localState, setLocalState] = useState<'INCOMING' | 'CONNECTED' | 'IDLE'>('IDLE');
   const [duration, setDuration] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
   const pathname = usePathname();
+  const { officer } = usePatrolAuth();
+  const { user } = useAuth();
 
   useEffect(() => {
     const unsubscribe = callBridgeService.subscribe((event) => {
@@ -48,8 +52,18 @@ function IncomingCallBanner() {
   const formatSecs = (s: number) =>
     `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
-  // Don't show on patrol tabs — patrol handles outgoing UI itself
-  if (!call || pathname?.startsWith('/patrol')) return null;
+  // IncomingCallBanner is exclusively for the CITIZEN screens when a responder calls the citizen
+  if (!call || localState === 'IDLE') return null;
+  // Patrol officer accounts/screens must NEVER see citizen IncomingCallBanner
+  if (officer || user?.role === 'PATROL_OFFICER') return null;
+  // Patrol interface has its own dedicated IncomingCallModal in app/patrol/_layout.tsx — never render here
+  if (pathname?.startsWith('/patrol')) return null;
+  // If citizen initiated the call, citizen is caller, not receiver
+  if (call.initiatorRole === 'CITIZEN') return null;
+  // If call is directed to the station desk, citizen device or unintended recipients must not answer
+  if (call.role === 'STATION') return null;
+  // Only show if the call target role is CITIZEN (or if initiated by patrol officer)
+  if (call.role !== 'CITIZEN' && call.initiatorRole !== 'PATROL_OFFICER') return null;
 
   const handleAnswer = () => {
     setLocalState('CONNECTED');
@@ -63,7 +77,8 @@ function IncomingCallBanner() {
   };
 
   return (
-    <View style={styles.overlay}>
+    <Modal visible={true} transparent animationType="slide" statusBarTranslucent onRequestClose={handleDecline}>
+      <View style={styles.overlay}>
       <View style={styles.screen}>
         {/* Top minimize area — not used for incoming but keeps layout same */}
         <View style={styles.topSpacer} />
@@ -116,19 +131,40 @@ function IncomingCallBanner() {
               <Text style={styles.timerText}>{formatSecs(duration)}</Text>
 
               <View style={[styles.pulseCircle, styles.connectedPulse]}>
-                <Phone color="#FACC15" size={52} />
+                <Phone color="#10B981" size={52} />
               </View>
 
-              <TouchableOpacity style={styles.endCallBtn} onPress={handleDecline}>
-                <PhoneOff color="#fff" size={24} />
-                <Text style={styles.endCallText}>END CALL</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+                <TouchableOpacity
+                  onPress={() => {
+                    const nextMuted = !isMuted;
+                    setIsMuted(nextMuted);
+                    realtimeVoiceService.setMute(nextMuted);
+                  }}
+                  style={{
+                    backgroundColor: isMuted ? '#EF4444' : '#334155',
+                    width: 54,
+                    height: 54,
+                    borderRadius: 27,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {isMuted ? <MicOff color="#fff" size={24} /> : <Mic color="#fff" size={24} />}
+                </TouchableOpacity>
+
+                <TouchableOpacity style={styles.endCallBtn} onPress={handleDecline}>
+                  <PhoneOff color="#fff" size={24} />
+                  <Text style={styles.endCallText}>END CALL</Text>
+                </TouchableOpacity>
+              </View>
             </>
           )}
         </View>
       </View>
     </View>
-  );
+  </Modal>
+);
 }
 
 export default function RootLayout() {
@@ -152,11 +188,7 @@ export default function RootLayout() {
             <Stack.Screen name="history" />
             <Stack.Screen name="incident/[id]" />
             <Stack.Screen name="profile" />
-            <Stack.Screen name="patrol/dashboard" />
-            <Stack.Screen name="patrol/incident/[id]" />
-            <Stack.Screen name="patrol/map" />
-            <Stack.Screen name="patrol/resolve/[id]" />
-            <Stack.Screen name="patrol/history" />
+            <Stack.Screen name="patrol" />
           </Stack>
           <IncomingCallBanner />
         </PatrolAuthProvider>
@@ -167,15 +199,10 @@ export default function RootLayout() {
 
 const styles = StyleSheet.create({
   overlay: {
-    position: 'absolute' as any,
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 999999,
+    flex: 1,
     backgroundColor: 'rgba(10, 18, 38, 0.97)',
     ...(Platform.OS === 'web'
-      ? { position: 'fixed' as any }
+      ? { position: 'fixed' as any, top: 0, left: 0, right: 0, bottom: 0, zIndex: 999999 }
       : {}),
   },
   screen: {

@@ -19,6 +19,8 @@ import { StationIncidents } from './pages/StationIncidents';
 import { StationPatrols } from './pages/StationPatrols';
 import { StationMap } from './pages/StationMap';
 import { StationProfile } from './pages/StationProfile';
+import { StationEmergencyAlertBanner } from './components/StationEmergencyAlertBanner';
+import { StationIncomingCallModal } from './components/StationIncomingCallModal';
 
 // ─── Loading Screen ────────────────────────────────────────────────────────────
 const LoadingScreen = () => (
@@ -32,7 +34,7 @@ const LoadingScreen = () => (
 
 // ─── Protected Layout (shared for both roles) ──────────────────────────────────
 const ProtectedLayout: React.FC = () => {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, isStationUser, isAdmin } = useAuth();
 
   if (isLoading) return <LoadingScreen />;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
@@ -41,6 +43,8 @@ const ProtectedLayout: React.FC = () => {
     <div className="flex h-screen w-screen overflow-hidden bg-slate-950 select-none">
       <Sidebar />
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {isStationUser && <StationEmergencyAlertBanner />}
+        {isStationUser && <StationIncomingCallModal />}
         <Outlet />
       </main>
     </div>

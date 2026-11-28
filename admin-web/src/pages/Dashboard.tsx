@@ -38,8 +38,8 @@ export const Dashboard: React.FC = () => {
 
   useEffect(() => {
     loadAllDashboardData();
-    // Poll data every 3 seconds for real-time monitoring updates
-    const interval = setInterval(loadAllDashboardData, 3000);
+    // Poll data every 8 seconds to prevent server bottleneck
+    const interval = setInterval(loadAllDashboardData, 8000);
     return () => clearInterval(interval);
   }, []);
 

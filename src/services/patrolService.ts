@@ -43,20 +43,9 @@ export const patrolService = {
         };
       }
     } catch (e) {
-      console.warn('[patrolService] getOfficerStats API error, calculating from history:', e);
+      console.warn('[patrolService] getOfficerStats API error:', e);
     }
 
-    try {
-      const { patrolIncidentService } = await import('./patrolIncidentService');
-      const history = await patrolIncidentService.getPatrolHistory(officerId);
-      const active = await patrolIncidentService.getActiveIncident();
-      return {
-        todayTotal: history.length,
-        resolved: history.filter(i => i.status === 'RESOLVED').length,
-        active: active ? 1 : 0,
-      };
-    } catch (_) {
-      return { todayTotal: 0, resolved: 0, active: 0 };
-    }
+    return { todayTotal: 0, resolved: 0, active: 0 };
   }
 };

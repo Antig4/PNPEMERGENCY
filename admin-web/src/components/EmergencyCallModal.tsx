@@ -33,7 +33,7 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
   }, [visible]);
 
   const triggerCall = () => {
-    const cleanNumber = (phoneNumber || '085-341-2111').replace(/[^\d+]/g, '');
+    const cleanNumber = (phoneNumber || '09985987292').replace(/[^\d+]/g, '');
     const telUrl = `tel:${cleanNumber}`;
 
     setIsCalling(true);
@@ -89,7 +89,7 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
             </div>
 
             <h3 className="text-xl font-black text-white">{name || 'PNP Responder'}</h3>
-            <p className="text-2xl font-mono font-bold text-sky-400">{phoneNumber || '085-341-2111'}</p>
+            <p className="text-2xl font-mono font-bold text-sky-400">{phoneNumber || '09985987292'}</p>
 
             <div className="w-24 h-24 rounded-full bg-slate-800 border-2 border-amber-400 flex items-center justify-center animate-pulse my-6">
               <PhoneCall className="w-10 h-10 text-amber-400" />

@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View, Modal, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
+import { StyleSheet, Text, View, Modal, TouchableOpacity, TouchableWithoutFeedback, Platform } from 'react-native';
 import { ShieldAlert, Stethoscope, Flame, Car, X, Check } from 'lucide-react-native';
 import { EmergencyCategory } from '../types/incident';
 
@@ -110,16 +110,26 @@ export const CategoryPickerModal: React.FC<CategoryPickerModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(2, 6, 23, 0.82)',
+    justifyContent: Platform.OS === 'web' ? 'center' : 'flex-end',
+    alignItems: Platform.OS === 'web' ? 'center' : 'stretch',
+    padding: Platform.OS === 'web' ? 16 : 0,
   },
   content: {
-    backgroundColor: '#0F172A',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    backgroundColor: '#0B1120',
+    width: '100%',
+    maxWidth: Platform.OS === 'web' ? 520 : '100%',
+    borderRadius: Platform.OS === 'web' ? 20 : 24,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 20 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 20 : 0,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#1E293B',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 16 },
+    shadowOpacity: 0.6,
+    shadowRadius: 32,
+    elevation: 20,
   },
   header: {
     flexDirection: 'row',

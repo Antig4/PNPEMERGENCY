@@ -136,11 +136,10 @@ class DispatchService
             'created_at' => now(),
         ]);
 
-        // Release the patrol officer back to AVAILABLE
+        // Release the patrol officer back to AVAILABLE or OFFLINE
         $declinedOfficer = PatrolOfficer::find($declinedPatrolId);
         if ($declinedOfficer && $declinedOfficer->availability_status === PatrolOfficer::STATUS_RESPONDING) {
-            $declinedOfficer->availability_status = PatrolOfficer::STATUS_AVAILABLE;
-            $declinedOfficer->save();
+            $declinedOfficer->releaseToAvailableOrOffline();
         }
 
         // Search for NEXT available patrol excluding the one who declined

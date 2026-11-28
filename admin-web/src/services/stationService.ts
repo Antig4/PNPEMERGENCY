@@ -125,10 +125,39 @@ export const stationService = {
     return transformIncident(res.data.data);
   },
 
-  // Used by Admin pages — calls the admin endpoint
+  async receiveIncident(incidentId: string): Promise<Incident> {
+    const res = await api.post(`/station/incidents/${incidentId}/receive`);
+    return transformIncident(res.data.data);
+  },
+
+  /** Fetch incoming unacknowledged alerts (NEW + NOTIFIED with accepted_at = null). */
+  async getIncomingAlerts(): Promise<Incident[]> {
+    const res = await api.get('/station/incoming-alerts');
+    const items = res.data.data || [];
+    return items.map(transformIncident);
+  },
+
+  // Used by Admin and Station pages
   async getStations(): Promise<PoliceStation[]> {
-    const res = await api.get('/admin/stations');
+    const isStation = typeof window !== 'undefined' && window.location.pathname.startsWith('/station');
+    const endpoint = isStation ? '/station/stations' : '/admin/stations';
+    const res = await api.get(endpoint);
     const items = res.data.data || [];
     return items.map(transformStation);
   },
+
+  async createStation(payload: CreateStationPayload): Promise<PoliceStation> {
+    const res = await api.post('/admin/stations', payload);
+    return transformStation(res.data.data);
+  },
 };
+
+export interface CreateStationPayload {
+  station_name: string;
+  station_code: string;
+  address: string;
+  contact_number: string;
+  latitude?: number;
+  longitude?: number;
+  status?: string;
+}

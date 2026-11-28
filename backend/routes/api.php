@@ -12,10 +12,38 @@ use App\Http\Controllers\Api\PatrolController;
 |--------------------------------------------------------------------------
 */
 
+// System Health Check
+Route::get('/health', function () {
+    return response()->json([
+        'status' => 'healthy',
+        'service' => 'PNP EmergencyLink API',
+        'timestamp' => now()->toIso8601String(),
+    ]);
+});
+
 // Public Authentication
 Route::prefix('auth')->group(function () {
     Route::post('/register', [AuthController::class, 'register']);
     Route::post('/login', [AuthController::class, 'login']);
+});
+
+// In-App VoIP / WebRTC Emergency Call Signaling (Patrol <-> Citizen)
+Route::prefix('call')->group(function () {
+    // Call state machine (RINGING / CONNECTED / ENDED)
+    Route::post('/signal', [\App\Http\Controllers\Api\CallController::class, 'signal']);
+    Route::get('/signal', [\App\Http\Controllers\Api\CallController::class, 'getActiveCall']);
+    Route::post('/end', [\App\Http\Controllers\Api\CallController::class, 'endCall']);
+
+    // WebRTC SDP / ICE candidate relay (enables real two-way voice audio)
+    Route::post('/webrtc-signal', [\App\Http\Controllers\Api\CallController::class, 'sendWebRTCSignal']);
+    Route::get('/webrtc-signal', [\App\Http\Controllers\Api\CallController::class, 'getWebRTCSignals']);
+    Route::post('/webrtc-clear', [\App\Http\Controllers\Api\CallController::class, 'clearWebRTCSignals']);
+
+    // Real-Time Cross-Platform Voice Audio Bridge (Native Mobile & Web)
+    Route::post('/voice-chunk', [\App\Http\Controllers\Api\CallController::class, 'uploadVoiceChunk']);
+    Route::get('/voice-chunks', [\App\Http\Controllers\Api\CallController::class, 'getVoiceChunks']);
+    Route::get('/voice-file/{filename}', [\App\Http\Controllers\Api\CallController::class, 'getVoiceFile']);
+    Route::post('/voice-clear', [\App\Http\Controllers\Api\CallController::class, 'clearVoiceChunks']);
 });
 
 // Authenticated Routes (Requires Sanctum Token)
@@ -25,6 +53,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('auth')->group(function () {
         Route::post('/logout', [AuthController::class, 'logout']);
         Route::get('/me', [AuthController::class, 'me']);
+        Route::post('/heartbeat', [AuthController::class, 'heartbeat']);
     });
 
     // ----------------------------------------------------
@@ -55,6 +84,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/patrol/incidents/{incident}/status', [PatrolController::class, 'updateIncidentStatus']);
         Route::post('/patrol/incidents/{incident}/resolve', [PatrolController::class, 'resolve']);
         Route::post('/patrol/location', [PatrolController::class, 'updateLocation']);
+        Route::post('/patrol/heartbeat', [AuthController::class, 'heartbeat']);
     });
 
     // ----------------------------------------------------
@@ -67,7 +97,20 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/station/incidents/{incident}', [\App\Http\Controllers\Api\StationController::class, 'incidentDetail']);
         Route::get('/station/patrols', [\App\Http\Controllers\Api\StationController::class, 'patrols']);
         Route::post('/station/incidents/{incident}/dispatch', [\App\Http\Controllers\Api\StationController::class, 'dispatchPatrol']);
+        Route::post('/station/incidents/{incident}/receive', [\App\Http\Controllers\Api\StationController::class, 'receiveIncident']);
+        Route::get('/station/incoming-alerts', [\App\Http\Controllers\Api\StationController::class, 'incomingAlerts']);
         Route::get('/station/profile', [\App\Http\Controllers\Api\StationController::class, 'profile']);
+        Route::get('/station/reports/analytics', [\App\Http\Controllers\Api\AdminController::class, 'reportsAnalytics']);
+        Route::get('/station/stations', [\App\Http\Controllers\Api\AdminController::class, 'stations']);
+
+        // ── Station Patrol Unit Management (own station only) ──
+        Route::get('/station/patrol-units', [\App\Http\Controllers\Api\PatrolUnitController::class, 'index']);
+        Route::get('/station/patrol-units/{patrolUnit}', [\App\Http\Controllers\Api\PatrolUnitController::class, 'show']);
+        Route::post('/station/patrol-units', [\App\Http\Controllers\Api\PatrolUnitController::class, 'store']);
+        Route::put('/station/patrol-units/{patrolUnit}', [\App\Http\Controllers\Api\PatrolUnitController::class, 'update']);
+        Route::patch('/station/patrol-units/{patrolUnit}', [\App\Http\Controllers\Api\PatrolUnitController::class, 'update']);
+        Route::post('/station/patrol-units/{patrolUnit}/assign-unit', [\App\Http\Controllers\Api\PatrolUnitController::class, 'assignUnit']);
+        Route::post('/station/patrol-units/{patrolUnit}/reassign', [\App\Http\Controllers\Api\PatrolUnitController::class, 'reassign']);
     });
 
     // ----------------------------------------------------
@@ -84,5 +127,18 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/admin/incidents/{incident}', [\App\Http\Controllers\Api\AdminController::class, 'destroy']);
         Route::get('/admin/patrols', [\App\Http\Controllers\Api\AdminController::class, 'patrols']);
         Route::get('/admin/stations', [\App\Http\Controllers\Api\AdminController::class, 'stations']);
+        Route::post('/admin/stations', [\App\Http\Controllers\Api\AdminController::class, 'storeStation']);
+        Route::get('/admin/reports/analytics', [\App\Http\Controllers\Api\AdminController::class, 'reportsAnalytics']);
+
+        // ── Admin Patrol Unit Management (all stations) ──
+        Route::get('/admin/patrol-units/stations', [\App\Http\Controllers\Api\PatrolUnitController::class, 'listStations']);
+        Route::get('/admin/patrol-units', [\App\Http\Controllers\Api\PatrolUnitController::class, 'index']);
+        Route::get('/admin/patrol-units/{patrolUnit}', [\App\Http\Controllers\Api\PatrolUnitController::class, 'show']);
+        Route::post('/admin/patrol-units', [\App\Http\Controllers\Api\PatrolUnitController::class, 'store']);
+        Route::put('/admin/patrol-units/{patrolUnit}', [\App\Http\Controllers\Api\PatrolUnitController::class, 'update']);
+        Route::patch('/admin/patrol-units/{patrolUnit}', [\App\Http\Controllers\Api\PatrolUnitController::class, 'update']);
+        Route::post('/admin/patrol-units/{patrolUnit}/assign-unit', [\App\Http\Controllers\Api\PatrolUnitController::class, 'assignUnit']);
+        Route::post('/admin/patrol-units/{patrolUnit}/reassign', [\App\Http\Controllers\Api\PatrolUnitController::class, 'reassign']);
+        Route::delete('/admin/patrol-units/{patrolUnit}', [\App\Http\Controllers\Api\PatrolUnitController::class, 'destroy']);
     });
 });

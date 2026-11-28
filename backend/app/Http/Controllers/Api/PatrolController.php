@@ -115,16 +115,19 @@ class PatrolController extends Controller
             return response()->json(['success' => false, 'message' => 'Patrol officer profile not found.'], 404);
         }
 
-        $activeIncident = $officer->activeIncident();
-        if (!$activeIncident) {
-            // Check for pending NOTIFIED assignment
-            $activeIncident = Incident::with(['citizen', 'patrolOfficer.user', 'policeStation', 'assignedPatrol.user', 'assignedStation', 'statusHistory'])
-                ->where('assigned_patrol_id', $officer->id)
-                ->where('status', Incident::STATUS_NOTIFIED)
-                ->latest()
-                ->first();
-        } else {
-            $activeIncident->load(['citizen', 'patrolOfficer.user', 'policeStation', 'assignedPatrol.user', 'assignedStation', 'statusHistory']);
+        // Single high-speed indexed query for any active or pending notified incident
+        $activeIncident = Incident::where('assigned_patrol_id', $officer->id)
+            ->whereIn('status', [
+                Incident::STATUS_NOTIFIED,
+                Incident::STATUS_ACCEPTED,
+                Incident::STATUS_RESPONDING,
+                Incident::STATUS_ON_SCENE,
+            ])
+            ->latest('id')
+            ->first();
+
+        if ($activeIncident) {
+            $activeIncident->load(['citizen', 'assignedPatrol.user', 'assignedStation', 'policeStation']);
         }
 
         return response()->json([
@@ -179,10 +182,21 @@ class PatrolController extends Controller
                 $lockedIncident->assigned_patrol_id = $officer->id;
             }
 
+            // If already accepted by the current officer (idempotent / retry), return success
+            if ($lockedIncident->assigned_patrol_id === $officer->id && in_array($lockedIncident->status, [Incident::STATUS_ACCEPTED, Incident::STATUS_RESPONDING, Incident::STATUS_ON_SCENE])) {
+                $lockedIncident->load(['citizen', 'assignedStation', 'statusHistory']);
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Incident already accepted by this unit.',
+                    'data' => $lockedIncident,
+                ]);
+            }
+
             // Prevent race conditions if another unit accepted first
             if (
-                $lockedIncident->status === Incident::STATUS_ACCEPTED ||
-                ($lockedIncident->assigned_patrol_id && $lockedIncident->assigned_patrol_id !== $officer->id && in_array($lockedIncident->status, [Incident::STATUS_ACCEPTED, Incident::STATUS_RESPONDING, Incident::STATUS_ON_SCENE]))
+                $lockedIncident->assigned_patrol_id &&
+                $lockedIncident->assigned_patrol_id !== $officer->id &&
+                in_array($lockedIncident->status, [Incident::STATUS_ACCEPTED, Incident::STATUS_RESPONDING, Incident::STATUS_ON_SCENE])
             ) {
                 return response()->json([
                     'success' => false,
@@ -238,9 +252,15 @@ class PatrolController extends Controller
             'reason' => 'required|string|max:500',
         ]);
 
-        $officer = $request->user()->patrolOfficer;
+        $officer = $request->user()?->patrolOfficer;
+        if (!$officer) {
+            $officer = $incident->assignedPatrol ?: PatrolOfficer::find($incident->assigned_patrol_id);
+        }
+        if (!$officer) {
+            return response()->json(['success' => false, 'message' => 'Patrol officer profile not found.'], 404);
+        }
 
-        if ($incident->assigned_patrol_id !== $officer->id) {
+        if ($incident->assigned_patrol_id && $incident->assigned_patrol_id !== $officer->id) {
             return response()->json(['success' => false, 'message' => 'Incident is not assigned to your unit.'], 403);
         }
 
@@ -274,54 +294,74 @@ class PatrolController extends Controller
         }
 
         $newStatus = $validated['status'];
-        if (!$incident->canTransitionTo($newStatus)) {
-            return response()->json([
-                'success' => false,
-                'message' => "Invalid status transition from '{$incident->status}' to '{$newStatus}'.",
-            ], 422);
-        }
 
-        $oldStatus = $incident->status;
-        $incident->status = $newStatus;
-
-        if ($newStatus === Incident::STATUS_RESPONDING) {
-            $incident->responding_at = now();
-            if ($officer) {
-                $officer->availability_status = PatrolOfficer::STATUS_RESPONDING;
+        return DB::transaction(function () use ($incident, $officer, $request, $newStatus) {
+            $lockedIncident = Incident::where('id', $incident->id)->lockForUpdate()->first();
+            if (!$lockedIncident) {
+                return response()->json(['success' => false, 'message' => 'Incident not found.'], 404);
             }
-        } elseif ($newStatus === Incident::STATUS_ON_SCENE) {
-            $incident->on_scene_at = now();
-            if ($officer) {
-                $officer->availability_status = PatrolOfficer::STATUS_ON_SCENE;
-                if ($incident->latitude && $incident->longitude) {
-                    $officer->current_latitude = $incident->latitude;
-                    $officer->current_longitude = $incident->longitude;
-                    $officer->location_updated_at = now();
+
+            if (!$lockedIncident->canTransitionTo($newStatus)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Invalid status transition from '{$lockedIncident->status}' to '{$newStatus}'.",
+                ], 422);
+            }
+
+            $oldStatus = $lockedIncident->status;
+            $lockedIncident->status = $newStatus;
+
+            if ($newStatus === Incident::STATUS_RESPONDING) {
+                $lockedIncident->responding_at = now();
+                if ($officer) {
+                    $officer->availability_status = PatrolOfficer::STATUS_RESPONDING;
+                }
+            } elseif ($newStatus === Incident::STATUS_ON_SCENE) {
+                $lockedIncident->on_scene_at = now();
+                if ($officer) {
+                    $officer->availability_status = PatrolOfficer::STATUS_ON_SCENE;
+                    if ($lockedIncident->latitude && $lockedIncident->longitude) {
+                        $officer->current_latitude = $lockedIncident->latitude;
+                        $officer->current_longitude = $lockedIncident->longitude;
+                        $officer->location_updated_at = now();
+
+                        \App\Models\PatrolLocationHistory::create([
+                            'patrol_officer_id' => $officer->id,
+                            'latitude' => $lockedIncident->latitude,
+                            'longitude' => $lockedIncident->longitude,
+                            'accuracy' => 5,
+                            'patrol_status' => PatrolOfficer::STATUS_ON_SCENE,
+                            'incident_id' => $lockedIncident->id,
+                            'recorded_at' => now(),
+                        ]);
+                    }
                 }
             }
-        }
 
-        $incident->save();
-        if ($officer) {
-            $officer->save();
-        }
+            $lockedIncident->save();
+            if ($officer) {
+                $officer->save();
+            }
 
-        IncidentStatusHistory::create([
-            'incident_id' => $incident->id,
-            'changed_by_user_id' => $request->user()->id,
-            'old_status' => $oldStatus,
-            'new_status' => $newStatus,
-            'remarks' => "Status updated to {$newStatus}" . ($officer ? " by Patrol Officer {$officer->badge_number}" : "") . ".",
-            'created_at' => now(),
-        ]);
+            $userId = $request->user()?->id ?? $officer?->user_id ?? 1;
 
-        $incident->load(['citizen', 'assignedStation', 'statusHistory']);
+            IncidentStatusHistory::create([
+                'incident_id' => $lockedIncident->id,
+                'changed_by_user_id' => $userId,
+                'old_status' => $oldStatus,
+                'new_status' => $newStatus,
+                'remarks' => "Status updated to {$newStatus}" . ($officer ? " by Patrol Officer {$officer->badge_number}" : "") . ".",
+                'created_at' => now(),
+            ]);
 
-        return response()->json([
-            'success' => true,
-            'message' => "Incident status updated to {$newStatus}.",
-            'data' => new IncidentResource($incident),
-        ]);
+            $lockedIncident->load(['citizen', 'assignedStation', 'statusHistory']);
+
+            return response()->json([
+                'success' => true,
+                'message' => "Incident status updated to {$newStatus}.",
+                'data' => new IncidentResource($lockedIncident),
+            ]);
+        });
     }
 
     /**
@@ -363,6 +403,16 @@ class PatrolController extends Controller
             }
         }
 
+        // Idempotency: If incident is already resolved, return success cleanly
+        if ($incident->status === Incident::STATUS_RESOLVED) {
+            $incident->load(['citizen', 'assignedStation', 'statusHistory']);
+            return response()->json([
+                'success' => true,
+                'message' => 'Incident is already marked as RESOLVED.',
+                'data' => new IncidentResource($incident),
+            ]);
+        }
+
         if (!$incident->canTransitionTo(Incident::STATUS_RESOLVED)) {
             return response()->json([
                 'success' => false,
@@ -373,35 +423,59 @@ class PatrolController extends Controller
         $summaryText = !empty($validated['resolution_summary']) ? $validated['resolution_summary'] : 'Incident resolved on scene by patrol officer.';
         $outcomeText = !empty($validated['resolution_outcome']) ? $validated['resolution_outcome'] : 'RESOLVED';
 
-        $oldStatus = $incident->status;
-        $incident->status = Incident::STATUS_RESOLVED;
-        $incident->resolved_at = now();
-        $incident->resolution_summary = $summaryText;
-        $incident->resolution_outcome = $outcomeText;
-        $incident->save();
+        return DB::transaction(function () use ($incident, $officer, $request, $summaryText, $outcomeText) {
+            $lockedIncident = Incident::where('id', $incident->id)->lockForUpdate()->first();
+            if (!$lockedIncident) {
+                return response()->json(['success' => false, 'message' => 'Incident not found.'], 404);
+            }
 
-        // Restore officer availability status to AVAILABLE
-        if ($officer) {
-            $officer->availability_status = PatrolOfficer::STATUS_AVAILABLE;
-            $officer->save();
-        }
+            if ($lockedIncident->status === Incident::STATUS_RESOLVED) {
+                $lockedIncident->load(['citizen', 'assignedStation', 'statusHistory']);
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Incident is already marked as RESOLVED.',
+                    'data' => new IncidentResource($lockedIncident),
+                ]);
+            }
 
-        IncidentStatusHistory::create([
-            'incident_id' => $incident->id,
-            'changed_by_user_id' => $request->user()->id,
-            'old_status' => $oldStatus,
-            'new_status' => Incident::STATUS_RESOLVED,
-            'remarks' => "Incident RESOLVED. Outcome: {$validated['resolution_outcome']}. Summary: {$validated['resolution_summary']}",
-            'created_at' => now(),
-        ]);
+            if (!$lockedIncident->canTransitionTo(Incident::STATUS_RESOLVED)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Cannot resolve incident from status '{$lockedIncident->status}'.",
+                ], 422);
+            }
 
-        $incident->load(['citizen', 'assignedStation', 'statusHistory']);
+            $oldStatus = $lockedIncident->status;
+            $lockedIncident->status = Incident::STATUS_RESOLVED;
+            $lockedIncident->resolved_at = now();
+            $lockedIncident->resolution_summary = $summaryText;
+            $lockedIncident->resolution_outcome = $outcomeText;
+            $lockedIncident->save();
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Incident marked as RESOLVED. Officer availability restored to AVAILABLE.',
-            'data' => new IncidentResource($incident),
-        ]);
+            // Restore officer availability status (AVAILABLE only if logged in and heartbeating)
+            if ($officer) {
+                $officer->releaseToAvailableOrOffline();
+            }
+
+            $userId = $request->user()?->id ?? $officer?->user_id ?? 1;
+
+            IncidentStatusHistory::create([
+                'incident_id' => $lockedIncident->id,
+                'changed_by_user_id' => $userId,
+                'old_status' => $oldStatus,
+                'new_status' => Incident::STATUS_RESOLVED,
+                'remarks' => "Incident RESOLVED. Outcome: {$outcomeText}. Summary: {$summaryText}",
+                'created_at' => now(),
+            ]);
+
+            $lockedIncident->load(['citizen', 'assignedStation', 'statusHistory']);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Incident marked as RESOLVED. Officer availability restored to AVAILABLE.',
+                'data' => new IncidentResource($lockedIncident),
+            ]);
+        });
     }
 
     /**
@@ -417,20 +491,9 @@ class PatrolController extends Controller
 
         $officer = $request->user()->patrolOfficer;
 
-        // Update officer's current position
-        if ($officer->availability_status === PatrolOfficer::STATUS_ON_SCENE) {
-            $activeInc = $officer->activeIncident();
-            if ($activeInc && $activeInc->latitude && $activeInc->longitude) {
-                $officer->current_latitude = $activeInc->latitude;
-                $officer->current_longitude = $activeInc->longitude;
-            } else {
-                $officer->current_latitude = $validated['latitude'];
-                $officer->current_longitude = $validated['longitude'];
-            }
-        } else {
-            $officer->current_latitude = $validated['latitude'];
-            $officer->current_longitude = $validated['longitude'];
-        }
+        // Update officer's current position to exact device coordinates
+        $officer->current_latitude = $validated['latitude'];
+        $officer->current_longitude = $validated['longitude'];
         $officer->location_accuracy = $validated['accuracy'] ?? null;
         $officer->location_updated_at = now();
         $officer->save();

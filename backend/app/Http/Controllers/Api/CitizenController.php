@@ -42,11 +42,14 @@ class CitizenController extends Controller
      */
     public function activeIncident(Request $request)
     {
-        $activeIncident = Incident::with(['assignedPatrol.user', 'assignedStation', 'statusHistory'])
-            ->where('citizen_id', $request->user()->id)
+        $activeIncident = Incident::where('citizen_id', $request->user()->id)
             ->whereIn('status', ['NEW', 'NOTIFIED', 'ACCEPTED', 'RESPONDING', 'ON_SCENE'])
-            ->latest()
+            ->latest('id')
             ->first();
+
+        if ($activeIncident) {
+            $activeIncident->load(['citizen', 'patrolOfficer.user', 'policeStation', 'assignedPatrol.user', 'assignedStation', 'statusHistory']);
+        }
 
         return response()->json([
             'success' => true,
