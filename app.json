@@ -64,7 +64,8 @@
             "compileSdkVersion": 35,
             "targetSdkVersion": 35,
             "buildToolsVersion": "35.0.0",
-            "minSdkVersion": 24
+            "minSdkVersion": 24,
+            "ndkVersion": "25.1.8937393"
           }
         }
       ]
