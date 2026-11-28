@@ -72,8 +72,9 @@
     ],
     "experiments": {
       "typedRoutes": true,
-      "reactCompiler": true
+      "reactCompiler": false
     },
+    "newArchEnabled": false,
     "extra": {
       "EXPO_PUBLIC_API_URL": "http://192.168.137.1:8000/api",
       "eas": {
