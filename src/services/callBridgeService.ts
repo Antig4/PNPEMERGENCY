@@ -11,6 +11,7 @@ export interface CallBridgeEvent {
   role: CallRole;
   initiatorRole?: 'PATROL_OFFICER' | 'CITIZEN';
   incidentId?: string;
+  channelName?: string;
   timestamp?: number;
 }
 
@@ -102,6 +103,7 @@ class CallBridgeService {
               role: serverCall.role || 'PATROL',
               initiatorRole: serverCall.initiatorRole || 'PATROL_OFFICER',
               incidentId: serverCall.incidentId,
+              channelName: serverCall.channelName || serverCall.channel_name,
               timestamp: serverCall.timestamp || Date.now(),
             };
 
@@ -152,7 +154,7 @@ class CallBridgeService {
                       : (mappedEvent.initiatorRole === 'PATROL_OFFICER' ? 'CITIZEN' : 'PATROL');
                   }
                   this.activeRole = roleToUse;
-                  realtimeVoiceService.start(roleToUse, this.isCallInitiator).catch(() => {});
+                  realtimeVoiceService.start(roleToUse, this.isCallInitiator, mappedEvent.channelName).catch(() => {});
                 }
               } else if (mappedEvent.status === 'ENDED') {
                 this.voiceStarted = false;
@@ -223,7 +225,7 @@ class CallBridgeService {
           this.voiceStarted = true;
           const roleToUse = this.activeRole ?? (evt.initiatorRole === 'PATROL_OFFICER' ? 'CITIZEN' : 'PATROL');
           this.activeRole = roleToUse;
-          realtimeVoiceService.start(roleToUse, this.isCallInitiator).catch(() => {});
+          realtimeVoiceService.start(roleToUse, this.isCallInitiator, evt.channelName).catch(() => {});
         }
       } else if (evt.status === 'ENDED') {
         this.voiceStarted = false;
@@ -301,6 +303,7 @@ class CallBridgeService {
             role: evt.role,
             initiator_role: evt.initiatorRole,
             incident_id: evt.incidentId,
+            channel_name: evt.channelName,
             timestamp: evt.timestamp,
           }),
         }).catch(() => {});
@@ -321,6 +324,13 @@ class CallBridgeService {
     this.lastLocalActionTime = Date.now();
     this.isCallInitiator = true;
     this.activeRole = initiatorRole === 'PATROL_OFFICER' ? 'PATROL' : 'CITIZEN';
+    const ts = Date.now();
+    const safeRole = role.toLowerCase().replace(/[^a-z0-9]/g, '') || 'call';
+    const safeInc = (incidentId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const channelName = safeInc
+      ? `pnp-${safeRole}-inc${safeInc}-${String(ts).slice(-6)}`
+      : `pnp-${safeRole}-${String(ts).slice(-6)}`;
+
     this.currentCall = {
       status: 'RINGING',
       callerName,
@@ -328,7 +338,8 @@ class CallBridgeService {
       role,
       initiatorRole,
       incidentId,
-      timestamp: Date.now(),
+      channelName,
+      timestamp: ts,
     };
     // Play outgoing ringback for the calling party
     callAudioService.startRinging(true);
@@ -353,7 +364,7 @@ class CallBridgeService {
       callAudioService.startConnected();
       // Mark voice as started so the server sync loop doesn't restart it
       this.voiceStarted = true;
-      realtimeVoiceService.start(myRole, false).catch(() => {});
+      realtimeVoiceService.start(myRole, false, prev.channelName).catch(() => {});
       this.broadcast(this.currentCall);
     }
   }

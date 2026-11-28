@@ -6,6 +6,7 @@
  * Contains ZERO native dependencies (completely avoids expo-audio bundling on Web).
  */
 
+import AgoraRTC, { IAgoraRTCClient, IMicrophoneAudioTrack } from 'agora-rtc-sdk-ng';
 import { API_BASE_URL } from './api';
 
 const ICE_SERVERS = [
@@ -41,9 +42,15 @@ class RealtimeVoiceServiceWeb {
   private playbackQueue: Array<{ seq: number; fileUrl: string | null; dataUrl: string | null; relativeUrl?: string }> = [];
   private isPlayingQueue = false;
 
-  async start(myRole: 'PATROL' | 'CITIZEN', isInitiator: boolean = true): Promise<void> {
+  // Agora RTC Web state
+  private agoraClient: IAgoraRTCClient | null = null;
+  private agoraTrack: IMicrophoneAudioTrack | null = null;
+  private sessionSeq = 0;
+
+  async start(myRole: 'PATROL' | 'CITIZEN', isInitiator: boolean = true, channelName?: string): Promise<void> {
     await this.stop();
 
+    const mySession = ++this.sessionSeq;
     this.isActive = true;
     this.myRole = myRole;
     this.targetRole = myRole === 'PATROL' ? 'CITIZEN' : 'PATROL';
@@ -57,15 +64,92 @@ class RealtimeVoiceServiceWeb {
     this.playbackQueue = [];
     this.isPlayingQueue = false;
 
-    console.log(`[RealtimeVoice-Web] Starting session. Role: ${myRole}, Initiator: ${isInitiator}`);
+    console.log(`[RealtimeVoice-Web] Starting session. Role: ${myRole}, Initiator: ${isInitiator}, channel=${channelName || 'auto'}`);
+
+    const agoraStarted = await this.startAgoraWeb(myRole, mySession, channelName);
+    if (agoraStarted || !this.isActive || mySession !== this.sessionSeq) {
+      return;
+    }
 
     await this.startMedia();
     this.startVoiceChunksPolling();
   }
 
+  private async startAgoraWeb(myRole: 'PATROL' | 'CITIZEN', mySession: number, channelName?: string): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    try {
+      const qs = new URLSearchParams({ role: myRole });
+      if (channelName) qs.set('channel', channelName);
+      const res = await fetch(`${API_BASE_URL}/call/agora-token?${qs.toString()}`);
+      if (!res.ok) return false;
+      const cfg = await res.json();
+      if (!cfg?.enabled || !cfg?.appId || !cfg?.channel) return false;
+      if (!this.isActive || mySession !== this.sessionSeq) return false;
+
+      AgoraRTC.setLogLevel(3);
+      const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
+      this.agoraClient = client;
+
+      client.on('user-published', async (user, mediaType) => {
+        if (mediaType === 'audio') {
+          try {
+            await client.subscribe(user, mediaType);
+            user.audioTrack?.play();
+          } catch (e) {
+            console.warn('[AgoraWeb-Mobile] Subscribe/play error:', e);
+          }
+        }
+      });
+
+      client.on('user-unpublished', (user, mediaType) => {
+        if (mediaType === 'audio') {
+          try { user.audioTrack?.stop(); } catch (_) {}
+        }
+      });
+
+      await client.join(cfg.appId, cfg.channel, cfg.token || null, cfg.uid || null);
+      if (!this.isActive || mySession !== this.sessionSeq) {
+        await this.stop();
+        return false;
+      }
+
+      const track = await AgoraRTC.createMicrophoneAudioTrack({ AEC: true, ANS: true, AGC: true });
+      if (!this.isActive || mySession !== this.sessionSeq) {
+        try { track.stop(); track.close(); } catch (_) {}
+        await this.stop();
+        return false;
+      }
+
+      this.agoraTrack = track;
+      await client.publish([track]);
+      console.log(`[AgoraWeb-Mobile] Joined channel="${cfg.channel}" uid=${cfg.uid}`);
+      return true;
+    } catch (e) {
+      console.warn('[AgoraWeb-Mobile] Setup failed, falling back:', e);
+      return false;
+    }
+  }
+
   async stop(): Promise<void> {
     this.isActive = false;
+    this.sessionSeq++;
     this.webrtcConnected = false;
+
+    if (this.agoraTrack) {
+      const t = this.agoraTrack;
+      this.agoraTrack = null;
+      try { await t.setEnabled(false); } catch (_) {}
+      try { t.stop(); t.close(); } catch (_) {}
+    }
+
+    if (this.agoraClient) {
+      const c = this.agoraClient;
+      this.agoraClient = null;
+      try {
+        c.removeAllListeners();
+        await c.leave();
+      } catch (_) {}
+    }
 
     if (this.webrtcPollTimer) { clearInterval(this.webrtcPollTimer); this.webrtcPollTimer = null; }
     if (this.pollVoiceTimer) { clearInterval(this.pollVoiceTimer); this.pollVoiceTimer = null; }
@@ -398,6 +482,9 @@ class RealtimeVoiceServiceWeb {
 
   setMute(muted: boolean): void {
     this.isMuted = muted;
+    if (this.agoraTrack) {
+      this.agoraTrack.setEnabled(!muted).catch(() => {});
+    }
     if (this.localStream) {
       this.localStream.getAudioTracks().forEach((track: any) => {
         track.enabled = !muted;

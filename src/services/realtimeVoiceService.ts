@@ -1,11 +1,12 @@
 /**
  * PNP EmergencyLink - Real-Time Two-Way Voice Service (Native / Mobile)
  *
- * Architecture:
- *   - Records 800ms audio chunks via expo-audio AudioRecorder
- *   - Uploads raw file to Laravel server relay
- *   - Polls server for opposite party chunks (every 300ms)
- *   - Writes received base64 audio to temp files, then plays via createAudioPlayer
+ * Dual-mode audio transport:
+ *   1. Primary (APK / Dev Build + AGORA_APP_ID configured):
+ *      Real-time Agora RTC via react-native-agora with hardware AEC/ANS/AGC
+ *      and speakerphone routing across Citizen <-> Station <-> Patrol.
+ *   2. Automatic Fallback (Expo Go or AGORA_APP_ID not set yet):
+ *      Records 800ms audio chunks via expo-audio and relays via Laravel.
  */
 
 import { Platform } from 'react-native';
@@ -17,6 +18,18 @@ import {
 } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
 import { API_BASE_URL } from './api';
+
+function isNativeAgoraLinked(): boolean {
+  if (Platform.OS === 'web') return false;
+  try {
+    const rn = require('react-native');
+    if (rn?.TurboModuleRegistry?.get?.('AgoraRtcNg')) return true;
+    if (rn?.NativeModules?.AgoraRtcNg) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 const RECORDING_OPTIONS_ANDROID = {
   extension: '.m4a',
@@ -49,9 +62,15 @@ class RealtimeVoiceService {
   private isPlayingQueue = false;
   private activePlayers: any[] = [];
 
-  async start(myRole: 'PATROL' | 'CITIZEN', _isInitiator = true): Promise<void> {
+  // Agora RTC Native state
+  private agoraEngine: any = null;
+  private agoraHandler: any = null;
+  private sessionSeq = 0;
+
+  async start(myRole: 'PATROL' | 'CITIZEN', _isInitiator = true, channelName?: string): Promise<void> {
     await this.stop();
 
+    const mySession = ++this.sessionSeq;
     this.isActive = true;
     this.myRole = myRole;
     this.isMuted = false;
@@ -60,19 +79,127 @@ class RealtimeVoiceService {
     this.playbackQueue = [];
     this.isPlayingQueue = false;
 
-    console.log(`[RealtimeVoice] Starting native voice. Role: ${myRole}`);
+    console.log(`[RealtimeVoice] Starting native voice. Role: ${myRole}, channel=${channelName || 'auto'}`);
 
     if (Platform.OS === 'web') {
       console.warn('[RealtimeVoice] .ts loaded on web - use .web.ts instead!');
       return;
     }
 
+    const perm = await requestRecordingPermissionsAsync();
+    if (perm.status !== 'granted') {
+      console.warn('[RealtimeVoice] Mic permission denied:', perm.status);
+      return;
+    }
+
+    if (!this.isActive || mySession !== this.sessionSeq) return;
+
+    // 1. Try real-time Agora RTC when native SDK is compiled into the build (APK / Dev Client)
+    const agoraStarted = await this.startAgoraNative(myRole, mySession, channelName);
+    if (agoraStarted || !this.isActive || mySession !== this.sessionSeq) {
+      return;
+    }
+
+    // 2. Fallback to expo-audio chunk relay (Expo Go or when AGORA_APP_ID is unset)
     await this.startNativeEngine();
     this.startVoiceChunksPolling();
   }
 
+  private async startAgoraNative(myRole: 'PATROL' | 'CITIZEN', mySession: number, channelName?: string): Promise<boolean> {
+    if (!isNativeAgoraLinked()) {
+      console.log('[RealtimeVoice] react-native-agora native module unavailable (Expo Go) - using chunk fallback.');
+      return false;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      const qs = new URLSearchParams({ role: myRole });
+      if (channelName) qs.set('channel', channelName);
+
+      const res = await fetch(`${API_BASE_URL}/call/agora-token?${qs.toString()}`, {
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (!res.ok) return false;
+      const cfg = await res.json();
+      if (!cfg?.enabled || !cfg?.appId || !cfg?.channel) {
+        return false;
+      }
+
+      if (!this.isActive || mySession !== this.sessionSeq) return false;
+
+      const Agora = require('react-native-agora');
+      const engine = Agora.createAgoraRtcEngine();
+
+      engine.initialize({
+        appId: cfg.appId,
+        channelProfile: Agora.ChannelProfileType.ChannelProfileCommunication,
+      });
+      engine.enableAudio();
+      engine.setAudioProfile(
+        Agora.AudioProfileType.AudioProfileDefault,
+        Agora.AudioScenarioType.AudioScenarioMeeting
+      );
+      engine.setDefaultAudioRouteToSpeakerphone(true);
+      engine.setEnableSpeakerphone(true);
+
+      const handler = {
+        onJoinChannelSuccess: (_connection: any, elapsed: number) => {
+          console.log(`[AgoraNative] Joined channel="${cfg.channel}" uid=${cfg.uid} in ${elapsed}ms`);
+        },
+        onUserJoined: (_connection: any, remoteUid: number) => {
+          console.log(`[AgoraNative] Remote peer joined uid=${remoteUid}`);
+        },
+        onError: (err: any, msg: string) => {
+          console.warn('[AgoraNative] SDK error:', err, msg);
+        },
+      };
+      engine.registerEventHandler(handler);
+
+      const code = engine.joinChannel(cfg.token || '', cfg.channel, cfg.uid || 0, {
+        clientRoleType: Agora.ClientRoleType.ClientRoleBroadcaster,
+        publishMicrophoneTrack: true,
+        autoSubscribeAudio: true,
+      });
+
+      if (typeof code === 'number' && code < 0) {
+        console.warn('[AgoraNative] joinChannel failed with code:', code);
+        try { engine.unregisterEventHandler?.(handler); } catch (_) {}
+        try { engine.release?.(); } catch (_) {}
+        return false;
+      }
+
+      if (!this.isActive || mySession !== this.sessionSeq) {
+        try { engine.unregisterEventHandler?.(handler); } catch (_) {}
+        try { engine.leaveChannel(); } catch (_) {}
+        try { engine.release?.(); } catch (_) {}
+        return false;
+      }
+
+      this.agoraEngine = engine;
+      this.agoraHandler = handler;
+      return true;
+    } catch (err: any) {
+      console.warn('[AgoraNative] Setup error, falling back to chunk bridge:', err?.message || err);
+      return false;
+    }
+  }
+
   async stop(): Promise<void> {
     this.isActive = false;
+    this.sessionSeq++;
+
+    if (this.agoraEngine) {
+      const engine = this.agoraEngine;
+      const handler = this.agoraHandler;
+      this.agoraEngine = null;
+      this.agoraHandler = null;
+      try { if (handler) engine.unregisterEventHandler?.(handler); } catch (_) {}
+      try { engine.leaveChannel(); } catch (_) {}
+      try { engine.release?.(); } catch (_) {}
+    }
 
     if (this.nativeRecordTimer) { clearTimeout(this.nativeRecordTimer); this.nativeRecordTimer = null; }
     if (this.pollVoiceTimer) { clearInterval(this.pollVoiceTimer); this.pollVoiceTimer = null; }
@@ -374,6 +501,13 @@ class RealtimeVoiceService {
 
   setMute(muted: boolean): void {
     this.isMuted = muted;
+    if (this.agoraEngine) {
+      try {
+        this.agoraEngine.muteLocalAudioStream(muted);
+      } catch (err) {
+        console.warn('[AgoraNative] muteLocalAudioStream error:', err);
+      }
+    }
   }
 
   getMute(): boolean {

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\AgoraTokenService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
@@ -23,6 +24,7 @@ class CallController extends Controller
             'role' => 'nullable|string|in:STATION,PATROL,CITIZEN',
             'initiator_role' => 'nullable|string|in:PATROL_OFFICER,CITIZEN',
             'incident_id' => 'nullable|string',
+            'channel_name' => 'nullable|string',
             'peer_data' => 'nullable|array',
             'timestamp' => 'nullable|numeric',
         ]);
@@ -37,15 +39,31 @@ class CallController extends Controller
         }
 
         $existing = Cache::get(self::CACHE_KEY, []);
+        $role = $validated['role'] ?? ($existing['role'] ?? 'PATROL');
+        $incidentId = $validated['incident_id'] ?? ($existing['incidentId'] ?? null);
+        $timestamp = $validated['timestamp'] ?? (int)(microtime(true) * 1000);
+
+        $channelName = $validated['channel_name'] ?? null;
+        if (!$channelName) {
+            if ($validated['status'] === 'RINGING' || empty($existing['channelName'])) {
+                $channelName = AgoraTokenService::buildChannelName($role, $incidentId, $timestamp);
+            } else {
+                $channelName = $existing['channelName'];
+            }
+        } else {
+            $channelName = AgoraTokenService::sanitizeChannelName($channelName);
+        }
+
         $sessionData = [
             'status' => $validated['status'],
             'callerName' => $validated['caller_name'] ?? ($existing['callerName'] ?? 'Officer / Citizen'),
             'callerNumber' => $validated['caller_number'] ?? ($existing['callerNumber'] ?? '09171234567'),
-            'role' => $validated['role'] ?? ($existing['role'] ?? 'PATROL'),
+            'role' => $role,
             'initiatorRole' => $validated['initiator_role'] ?? ($existing['initiatorRole'] ?? 'PATROL_OFFICER'),
-            'incidentId' => $validated['incident_id'] ?? ($existing['incidentId'] ?? null),
+            'incidentId' => $incidentId,
+            'channelName' => $channelName,
             'peerData' => $validated['peer_data'] ?? ($existing['peerData'] ?? null),
-            'timestamp' => $validated['timestamp'] ?? (int)(microtime(true) * 1000),
+            'timestamp' => $timestamp,
             'updated_at' => now()->toISOString(),
         ];
 
@@ -316,5 +334,58 @@ class CallController extends Controller
         } catch (\Throwable $e) {}
 
         return response()->json(['success' => true]);
+    }
+
+    /**
+     * Provide Agora RTC App ID, channel name, UID, and optional Token007
+     * for Citizen, Patrol, and Station real-time voice audio.
+     */
+    public function getAgoraToken(Request $request)
+    {
+        $role = strtoupper((string) $request->query('role', 'CITIZEN'));
+        $explicitChannel = $request->query('channel');
+        $activeCall = Cache::get(self::CACHE_KEY);
+
+        $appId = trim((string) config('services.agora.app_id', ''));
+        $appCertificate = trim((string) config('services.agora.app_certificate', ''));
+
+        $channel = $explicitChannel
+            ? AgoraTokenService::sanitizeChannelName((string) $explicitChannel)
+            : ($activeCall['channelName'] ?? AgoraTokenService::buildChannelName(
+                $activeCall['role'] ?? $role,
+                $activeCall['incidentId'] ?? null,
+                $activeCall['timestamp'] ?? null
+            ));
+
+        $rolePrefix = match ($role) {
+            'CITIZEN' => 1,
+            'PATROL' => 2,
+            'STATION' => 3,
+            default => 4,
+        };
+        $uid = (int) ($rolePrefix . str_pad((string) random_int(1, 99999), 5, '0', STR_PAD_LEFT));
+
+        $enabled = $appId !== '';
+        $token = null;
+        $mode = 'unconfigured';
+
+        if ($enabled) {
+            if (AgoraTokenService::isUuid32($appCertificate)) {
+                $token = AgoraTokenService::buildRtcToken($appId, $appCertificate, $channel, $uid, 3600);
+                $mode = $token ? 'token' : 'app_id_only';
+            } else {
+                $mode = 'app_id_only';
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'enabled' => $enabled,
+            'mode' => $mode,
+            'appId' => $appId,
+            'channel' => $channel,
+            'token' => $token,
+            'uid' => $uid,
+        ]);
     }
 }

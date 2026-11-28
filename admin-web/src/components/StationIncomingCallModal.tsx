@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PhoneCall, Phone, PhoneOff, Mic, MicOff, ShieldAlert, Building2, Send, CheckCircle2, ExternalLink, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
+import { agoraVoiceService } from '../services/agoraVoiceService';
 import { stationService } from '../services/stationService';
 import { PatrolOfficer } from '../types';
 
@@ -12,6 +13,7 @@ interface IncomingCallData {
   role: string;
   initiatorRole?: string;
   incidentId?: string;
+  channelName?: string;
 }
 
 export const StationIncomingCallModal: React.FC = () => {
@@ -142,6 +144,7 @@ export const StationIncomingCallModal: React.FC = () => {
 
   const cleanupCall = () => {
     stopRingtone();
+    agoraVoiceService.stop().catch(() => {});
     callStateRef.current = 'IDLE'; // Update ref immediately so in-flight poll ticks won't re-trigger
     if (voicePollIntervalRef.current) clearInterval(voicePollIntervalRef.current);
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -175,9 +178,16 @@ export const StationIncomingCallModal: React.FC = () => {
         caller_name: callData?.callerName || 'Citizen Informant',
         caller_number: callData?.callerNumber || '09171234567',
         incident_id: callData?.incidentId,
+        channel_name: callData?.channelName,
       });
 
-      // Start Web audio capture
+      // Prefer real-time Agora RTC audio transport; fall back to chunk relay if unconfigured
+      const agoraStarted = await agoraVoiceService.start('STATION', callData?.channelName);
+      if (agoraStarted) {
+        return;
+      }
+
+      // Fallback Web audio capture (when AGORA_APP_ID is not yet set)
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
         if (stream) {
@@ -262,6 +272,7 @@ export const StationIncomingCallModal: React.FC = () => {
   const toggleMute = () => {
     const next = !isMuted;
     setIsMuted(next);
+    agoraVoiceService.setMute(next).catch(() => {});
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getAudioTracks().forEach((track) => {
         track.enabled = !next;
