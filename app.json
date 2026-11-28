@@ -55,7 +55,19 @@
           "locationAlwaysAndWhenInUsePermission": "PNP EmergencyLink needs your location to identify the nearest available emergency responder and send your emergency location."
         }
       ],
-      ["expo-camera", {"cameraPermission": "PNP EmergencyLink needs camera access to capture emergency evidence."}]
+      ["expo-camera", {"cameraPermission": "PNP EmergencyLink needs camera access to capture emergency evidence."}],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "kotlinVersion": "1.9.24",
+            "compileSdkVersion": 35,
+            "targetSdkVersion": 35,
+            "buildToolsVersion": "35.0.0",
+            "minSdkVersion": 24
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
