@@ -10,6 +10,20 @@ use Illuminate\Support\Facades\Cache;
 class CallController extends Controller
 {
     const CACHE_KEY = 'pnp_active_call_session';
+    const TRANSPORT_KEY = 'pnp_voice_transport_state';
+
+    /**
+     * Clear all ephemeral voice & signaling caches for a clean call boundary.
+     */
+    private function flushVoiceState(): void
+    {
+        Cache::forget('pnp_voice_stream_for_PATROL');
+        Cache::forget('pnp_voice_stream_for_STATION');
+        Cache::forget('pnp_voice_stream_for_CITIZEN');
+        Cache::forget('pnp_webrtc_for_offerer');
+        Cache::forget('pnp_webrtc_for_answerer');
+        Cache::forget(self::TRANSPORT_KEY);
+    }
 
     /**
      * Broadcast / update call signal (RINGING, CONNECTED, ENDED)
@@ -31,6 +45,7 @@ class CallController extends Controller
 
         if ($validated['status'] === 'ENDED') {
             Cache::forget(self::CACHE_KEY);
+            $this->flushVoiceState();
             return response()->json([
                 'success' => true,
                 'message' => 'Call session ended.',
@@ -73,11 +88,7 @@ class CallController extends Controller
         // On a new RINGING signal, flush stale voice/WebRTC data from prior
         // dropped/crashed call sessions so the new call starts completely clean.
         if ($validated['status'] === 'RINGING') {
-            Cache::forget('pnp_voice_stream_for_PATROL');
-            Cache::forget('pnp_voice_stream_for_STATION');
-            Cache::forget('pnp_voice_stream_for_CITIZEN');
-            Cache::forget('pnp_webrtc_for_offerer');
-            Cache::forget('pnp_webrtc_for_answerer');
+            $this->flushVoiceState();
         }
 
         return response()->json([
@@ -110,6 +121,7 @@ class CallController extends Controller
     public function endCall(Request $request = null)
     {
         Cache::forget(self::CACHE_KEY);
+        $this->flushVoiceState();
 
         return response()->json([
             'success' => true,
@@ -227,6 +239,12 @@ class CallController extends Controller
             return response()->json(['success' => false, 'message' => 'No audio provided'], 400);
         }
 
+        $queue = Cache::get($queueKey, []);
+        if ($seq <= 0) {
+            $last = count($queue) > 0 ? end($queue) : null;
+            $seq = $last && isset($last['seq']) ? ((int) $last['seq']) + 1 : 1;
+        }
+
         $baseUrl = url('/api/call/voice-file');
         $chunk = [
             'seq'         => $seq,
@@ -238,12 +256,17 @@ class CallController extends Controller
         ];
 
         // Keep last 15 chunks in queue
-        $queue = Cache::get($queueKey, []);
         $queue[] = $chunk;
         if (count($queue) > 15) {
             $queue = array_slice($queue, -15);
         }
         Cache::put($queueKey, $queue, 60);
+
+        // Mark chunk fallback as active for this call session so peers auto-bridge seamlessly
+        $transport = Cache::get(self::TRANSPORT_KEY, ['roles' => [], 'chunks_active' => false]);
+        $transport['roles'][$role] = 'chunks';
+        $transport['chunks_active'] = true;
+        Cache::put(self::TRANSPORT_KEY, $transport, 180);
 
         return response()->json(['success' => true, 'seq' => $seq]);
     }
@@ -281,11 +304,15 @@ class CallController extends Controller
             }
         }
 
+        $transport = Cache::get(self::TRANSPORT_KEY, ['roles' => [], 'chunks_active' => false]);
+
         return response()->json([
-            'success'     => true,
-            'call_active' => true,
-            'chunks'      => $newChunks,
-            'count'       => count($newChunks),
+            'success'       => true,
+            'call_active'   => true,
+            'chunks'        => $newChunks,
+            'count'         => count($newChunks),
+            'chunks_active' => (bool) ($transport['chunks_active'] ?? false),
+            'roles'         => $transport['roles'] ?? [],
         ]);
     }
 
@@ -317,8 +344,7 @@ class CallController extends Controller
      */
     public function clearVoiceChunks(Request $request)
     {
-        Cache::forget('pnp_voice_stream_for_PATROL');
-        Cache::forget('pnp_voice_stream_for_CITIZEN');
+        $this->flushVoiceState();
 
         try {
             $dir = storage_path('app/voice_chunks');
@@ -334,6 +360,58 @@ class CallController extends Controller
         } catch (\Throwable $e) {}
 
         return response()->json(['success' => true]);
+    }
+
+    /**
+     * Record the active audio transport ('agora' | 'chunks') for a call participant.
+     */
+    public function reportTransport(Request $request)
+    {
+        $role = strtoupper((string) $request->input('role', 'CITIZEN'));
+        $mode = strtolower((string) $request->input('transport', 'agora'));
+        if (!in_array($mode, ['agora', 'chunks'], true)) {
+            $mode = 'agora';
+        }
+
+        $transport = Cache::get(self::TRANSPORT_KEY, ['roles' => [], 'chunks_active' => false]);
+        $transport['roles'][$role] = $mode;
+        if ($mode === 'chunks') {
+            $transport['chunks_active'] = true;
+        }
+        Cache::put(self::TRANSPORT_KEY, $transport, 180);
+
+        return response()->json([
+            'success' => true,
+            'chunks_active' => (bool) ($transport['chunks_active'] ?? false),
+            'roles' => $transport['roles'] ?? [],
+        ]);
+    }
+
+    /**
+     * Query active call audio transport negotiation status.
+     */
+    public function getTransport(Request $request)
+    {
+        $role = strtoupper((string) $request->query('role', 'CITIZEN'));
+        $transport = Cache::get(self::TRANSPORT_KEY, ['roles' => [], 'chunks_active' => false]);
+        $roles = $transport['roles'] ?? [];
+
+        $peerRequiresChunks = (bool) ($transport['chunks_active'] ?? false);
+        if (!$peerRequiresChunks) {
+            foreach ($roles as $r => $m) {
+                if ($r !== $role && $m === 'chunks') {
+                    $peerRequiresChunks = true;
+                    break;
+                }
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'chunks_active' => (bool) ($transport['chunks_active'] ?? false),
+            'peer_requires_chunks' => $peerRequiresChunks,
+            'roles' => $roles,
+        ]);
     }
 
     /**
@@ -378,6 +456,17 @@ class CallController extends Controller
             }
         }
 
+        $transport = Cache::get(self::TRANSPORT_KEY, ['roles' => [], 'chunks_active' => false]);
+        $peerRequiresChunks = (bool) ($transport['chunks_active'] ?? false);
+        if (!$peerRequiresChunks && !empty($transport['roles'])) {
+            foreach ($transport['roles'] as $r => $m) {
+                if ($r !== $role && $m === 'chunks') {
+                    $peerRequiresChunks = true;
+                    break;
+                }
+            }
+        }
+
         return response()->json([
             'success' => true,
             'enabled' => $enabled,
@@ -386,6 +475,7 @@ class CallController extends Controller
             'channel' => $channel,
             'token' => $token,
             'uid' => $uid,
+            'peerRequiresChunks' => $peerRequiresChunks,
         ]);
     }
 }

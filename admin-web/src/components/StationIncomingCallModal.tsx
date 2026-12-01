@@ -34,9 +34,18 @@ export const StationIncomingCallModal: React.FC = () => {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voicePollIntervalRef = useRef<any>(null);
+  const recordLoopTimerRef = useRef<any>(null);
   const nullCounterRef = useRef<number>(0);
   // Ref always reflects the latest callState — avoids stale closures inside setInterval callbacks
   const callStateRef = useRef<'RINGING' | 'CONNECTED' | 'IDLE'>('IDLE');
+  const isMutedRef = useRef<boolean>(false);
+  const voiceSessionSeqRef = useRef<number>(0);
+  const chunkSeqRef = useRef<number>(0);
+  const lastReceivedChunkSeqRef = useRef<number>(0);
+  const playbackQueueRef = useRef<string[]>([]);
+  const isPlayingQueueRef = useRef<boolean>(false);
+  const currentAudioElRef = useRef<HTMLAudioElement | null>(null);
+  const chunkBridgeStartedRef = useRef<boolean>(false);
 
   // Play web audio ringtone
   const startRingtone = () => {
@@ -143,13 +152,35 @@ export const StationIncomingCallModal: React.FC = () => {
   }, [callState]);
 
   const cleanupCall = () => {
+    voiceSessionSeqRef.current += 1;
     stopRingtone();
     agoraVoiceService.stop().catch(() => {});
     callStateRef.current = 'IDLE'; // Update ref immediately so in-flight poll ticks won't re-trigger
-    if (voicePollIntervalRef.current) clearInterval(voicePollIntervalRef.current);
+    isMutedRef.current = false;
+    chunkBridgeStartedRef.current = false;
+    chunkSeqRef.current = 0;
+    lastReceivedChunkSeqRef.current = 0;
+    playbackQueueRef.current = [];
+    isPlayingQueueRef.current = false;
+    if (voicePollIntervalRef.current) {
+      clearInterval(voicePollIntervalRef.current);
+      voicePollIntervalRef.current = null;
+    }
+    if (recordLoopTimerRef.current) {
+      clearTimeout(recordLoopTimerRef.current);
+      recordLoopTimerRef.current = null;
+    }
+    if (currentAudioElRef.current) {
+      try {
+        currentAudioElRef.current.pause();
+        currentAudioElRef.current.src = '';
+      } catch (_) {}
+      currentAudioElRef.current = null;
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try { mediaRecorderRef.current.stop(); } catch (_) {}
     }
+    mediaRecorderRef.current = null;
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
@@ -164,9 +195,168 @@ export const StationIncomingCallModal: React.FC = () => {
     nullCounterRef.current = 0;
   };
 
+  const unlockBrowserAudio = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        setTimeout(() => ctx.close().catch(() => {}), 300);
+      }
+    } catch (_) {}
+  };
+
+  const drainStationPlaybackQueue = async (mySession: number) => {
+    if (isPlayingQueueRef.current || playbackQueueRef.current.length === 0) return;
+    isPlayingQueueRef.current = true;
+
+    while (playbackQueueRef.current.length > 0 && voiceSessionSeqRef.current === mySession && callStateRef.current === 'CONNECTED') {
+      const soundUrl = playbackQueueRef.current.shift()!;
+      if (!soundUrl) continue;
+
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(guard);
+          currentAudioElRef.current = null;
+          resolve();
+        };
+        const guard = setTimeout(finish, 2500);
+
+        try {
+          const snd = new Audio(soundUrl);
+          snd.volume = 1.0;
+          snd.muted = false;
+          currentAudioElRef.current = snd;
+          snd.onended = finish;
+          snd.onerror = finish;
+          snd.play().catch(finish);
+        } catch (_) {
+          finish();
+        }
+      });
+    }
+
+    isPlayingQueueRef.current = false;
+  };
+
+  const activateStationChunkRelay = async (mySession: number) => {
+    if (chunkBridgeStartedRef.current) return;
+    if (voiceSessionSeqRef.current !== mySession || callStateRef.current !== 'CONNECTED') return;
+
+    chunkBridgeStartedRef.current = true;
+    console.log('[StationIncomingCallModal] Activating two-way chunk audio bridge for caller compatibility.');
+
+    // Release Agora mic/client before grabbing MediaRecorder so browser hardware mic isn't locked twice
+    await agoraVoiceService.stop().catch(() => {});
+    if (voiceSessionSeqRef.current !== mySession || callStateRef.current !== 'CONNECTED') return;
+
+    api.post('/call/transport', { role: 'STATION', transport: 'chunks' }).catch(() => {});
+
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      }).catch(() => null);
+
+      if (!stream || voiceSessionSeqRef.current !== mySession || callStateRef.current !== 'CONNECTED') {
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      mediaStreamRef.current = stream;
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = !isMutedRef.current;
+      });
+
+      const recordSlice = () => {
+        if (voiceSessionSeqRef.current !== mySession || callStateRef.current !== 'CONNECTED' || !mediaStreamRef.current) {
+          return;
+        }
+        try {
+          const mimeType =
+            MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+              ? 'audio/webm;codecs=opus'
+              : MediaRecorder.isTypeSupported('audio/webm')
+              ? 'audio/webm'
+              : MediaRecorder.isTypeSupported('audio/mp4')
+              ? 'audio/mp4'
+              : '';
+
+          const recorder = mimeType
+            ? new MediaRecorder(mediaStreamRef.current, { mimeType })
+            : new MediaRecorder(mediaStreamRef.current);
+          mediaRecorderRef.current = recorder;
+          const parts: Blob[] = [];
+
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) parts.push(e.data);
+          };
+
+          recorder.onstop = () => {
+            if (
+              parts.length > 0 &&
+              !isMutedRef.current &&
+              voiceSessionSeqRef.current === mySession &&
+              callStateRef.current === 'CONNECTED'
+            ) {
+              const blob = new Blob(parts, { type: mimeType || 'audio/webm' });
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                const base64data = reader.result as string;
+                const nextSeq = ++chunkSeqRef.current;
+                api.post('/call/voice-chunk', {
+                  audio_base64: base64data,
+                  chunk: base64data,
+                  role: 'STATION',
+                  seq: String(nextSeq),
+                  timestamp: String(Date.now()),
+                }).catch(() => {});
+              };
+              reader.readAsDataURL(blob);
+            }
+
+            if (voiceSessionSeqRef.current === mySession && callStateRef.current === 'CONNECTED') {
+              recordLoopTimerRef.current = setTimeout(recordSlice, 30);
+            }
+          };
+
+          recorder.start();
+          recordLoopTimerRef.current = setTimeout(() => {
+            try {
+              if (recorder.state === 'recording') recorder.stop();
+            } catch (_) {}
+          }, 800);
+        } catch (_) {
+          if (voiceSessionSeqRef.current === mySession && callStateRef.current === 'CONNECTED') {
+            recordLoopTimerRef.current = setTimeout(recordSlice, 1000);
+          }
+        }
+      };
+
+      recordSlice();
+    }
+  };
+
   const handleAnswerCall = async () => {
     stopRingtone();
+    unlockBrowserAudio();
+    const mySession = ++voiceSessionSeqRef.current;
     callStateRef.current = 'CONNECTED'; // Update ref before React commits state — prevents stale poll tick
+    isMutedRef.current = false;
+    chunkBridgeStartedRef.current = false;
+    chunkSeqRef.current = 0;
+    lastReceivedChunkSeqRef.current = 0;
+    playbackQueueRef.current = [];
+    isPlayingQueueRef.current = false;
+    setIsMuted(false);
     setCallState('CONNECTED');
     setDuration(0);
 
@@ -181,54 +371,59 @@ export const StationIncomingCallModal: React.FC = () => {
         channel_name: callData?.channelName,
       });
 
-      // Prefer real-time Agora RTC audio transport; fall back to chunk relay if unconfigured
+      if (voiceSessionSeqRef.current !== mySession) return;
+
+      // Prefer real-time Agora RTC audio transport; fall back automatically if unconfigured or peer uses chunks
       const agoraStarted = await agoraVoiceService.start('STATION', callData?.channelName);
-      if (agoraStarted) {
-        return;
+      if (voiceSessionSeqRef.current !== mySession) return;
+
+      if (!agoraStarted) {
+        await activateStationChunkRelay(mySession);
       }
 
-      // Fallback Web audio capture (when AGORA_APP_ID is not yet set)
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
-        if (stream) {
-          mediaStreamRef.current = stream;
-          const recorder = new MediaRecorder(stream);
-          mediaRecorderRef.current = recorder;
-
-          recorder.ondataavailable = async (e) => {
-            if (e.data.size > 0 && !isMuted) {
-              const reader = new FileReader();
-              reader.onloadend = () => {
-                const base64data = reader.result as string;
-                api.post('/call/voice-chunk', {
-                  audio_base64: base64data,
-                  chunk: base64data,
-                  role: 'STATION',
-                }).catch(() => {});
-              };
-              reader.readAsDataURL(e.data);
-            }
-          };
-
-          recorder.start(1000);
-        }
-      }
-
-      // Start polling citizen voice chunks
+      // Monitor /bridge incoming chunks whenever Agora doesn't already have an active remote peer
+      // (ensures Expo Go / fallback mobile callers & Station Web always hear each other seamlessly).
+      if (voicePollIntervalRef.current) clearInterval(voicePollIntervalRef.current);
       voicePollIntervalRef.current = setInterval(async () => {
+        if (voiceSessionSeqRef.current !== mySession || callStateRef.current !== 'CONNECTED') {
+          if (voicePollIntervalRef.current) {
+            clearInterval(voicePollIntervalRef.current);
+            voicePollIntervalRef.current = null;
+          }
+          return;
+        }
+
+        // If pure Agora is connected both ways (remote Agora user joined) and chunk bridge wasn't triggered,
+        // stop polling chunks to avoid unnecessary HTTP overhead.
+        if (agoraStarted && agoraVoiceService.hasRemotePeer() && !chunkBridgeStartedRef.current) {
+          clearInterval(voicePollIntervalRef.current);
+          voicePollIntervalRef.current = null;
+          return;
+        }
+
         try {
-          const res = await api.get('/call/voice-chunks?role=STATION');
-          if (res.data?.success && res.data?.chunks && Array.isArray(res.data.chunks)) {
-            for (const chunk of res.data.chunks) {
-              const soundUrl = chunk.audioUrl || chunk.dataUrl || chunk.fileUrl;
-              if (soundUrl) {
-                const snd = new Audio(soundUrl);
-                snd.play().catch(() => {});
+          const res = await api.get(`/call/voice-chunks?role=STATION&after=${lastReceivedChunkSeqRef.current}`);
+          if (voiceSessionSeqRef.current !== mySession || callStateRef.current !== 'CONNECTED') return;
+
+          const incomingChunks = Array.isArray(res.data?.chunks) ? res.data.chunks : [];
+          const peerUsesChunks = Boolean(res.data?.chunks_active) || incomingChunks.length > 0;
+
+          if (peerUsesChunks) {
+            if (!chunkBridgeStartedRef.current) {
+              activateStationChunkRelay(mySession).catch(() => {});
+            }
+            for (const chunk of incomingChunks) {
+              const seqNum = Number(chunk.seq || 0);
+              if (seqNum > lastReceivedChunkSeqRef.current) {
+                lastReceivedChunkSeqRef.current = seqNum;
+                const soundUrl = chunk.audioUrl || chunk.dataUrl || chunk.fileUrl;
+                if (soundUrl) playbackQueueRef.current.push(soundUrl);
               }
             }
+            drainStationPlaybackQueue(mySession).catch(() => {});
           }
         } catch (_) {}
-      }, 1500);
+      }, 1200);
 
     } catch (err) {
       console.warn('[StationIncomingCallModal] Answer error:', err);
@@ -271,6 +466,7 @@ export const StationIncomingCallModal: React.FC = () => {
 
   const toggleMute = () => {
     const next = !isMuted;
+    isMutedRef.current = next;
     setIsMuted(next);
     agoraVoiceService.setMute(next).catch(() => {});
     if (mediaStreamRef.current) {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { StyleSheet, Text, View, Modal, TouchableOpacity, Platform } from 'react-native';
 import { Phone, PhoneOff, PhoneCall, Mic, MicOff, ShieldAlert, User } from 'lucide-react-native';
 import { callBridgeService, CallBridgeEvent } from '../../services/callBridgeService';
@@ -6,6 +6,7 @@ import { realtimeVoiceService } from '../../services/realtimeVoiceService';
 
 export const IncomingCallModal: React.FC = () => {
   const [incomingCall, setIncomingCall] = useState<CallBridgeEvent | null>(null);
+  const incomingCallRef = useRef<CallBridgeEvent | null>(null);
   const [callState, setCallState] = useState<'RINGING' | 'CONNECTED' | 'IDLE'>('IDLE');
   const [durationSecs, setDurationSecs] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -14,21 +15,28 @@ export const IncomingCallModal: React.FC = () => {
     const unsubscribe = callBridgeService.subscribe((evt: CallBridgeEvent) => {
       // Check if call is for PATROL and initiated by CITIZEN
       if (evt.status === 'RINGING' && evt.role === 'PATROL' && evt.initiatorRole === 'CITIZEN') {
+        incomingCallRef.current = evt;
         setIncomingCall(evt);
         setCallState('RINGING');
         setDurationSecs(0);
         setIsMuted(false);
-      } else if (evt.status === 'CONNECTED' && incomingCall) {
+      } else if (evt.status === 'CONNECTED' && (incomingCallRef.current || (evt.role === 'PATROL' && evt.initiatorRole === 'CITIZEN'))) {
+        if (!incomingCallRef.current) {
+          incomingCallRef.current = evt;
+          setIncomingCall(evt);
+        }
         setCallState('CONNECTED');
       } else if (evt.status === 'ENDED') {
+        incomingCallRef.current = null;
         setCallState('IDLE');
         setIncomingCall(null);
         setDurationSecs(0);
+        setIsMuted(false);
       }
     });
 
     return unsubscribe;
-  }, [incomingCall]);
+  }, []);
 
   useEffect(() => {
     if (callState !== 'CONNECTED') return;
@@ -41,6 +49,7 @@ export const IncomingCallModal: React.FC = () => {
   const handleAcceptCall = () => {
     setCallState('CONNECTED');
     setDurationSecs(0);
+    setIsMuted(false);
     try {
       callBridgeService.acceptCall();
     } catch (e) {
@@ -49,8 +58,10 @@ export const IncomingCallModal: React.FC = () => {
   };
 
   const handleDeclineCall = () => {
+    incomingCallRef.current = null;
     setCallState('IDLE');
     setIncomingCall(null);
+    setIsMuted(false);
     try {
       callBridgeService.endCall();
     } catch (e) {

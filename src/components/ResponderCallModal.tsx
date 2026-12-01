@@ -90,6 +90,7 @@ export const ResponderCallModal: React.FC<ResponderCallModalProps> = ({
     setCallEnded(false);
     setCallState('RINGING');
     setCallDuration(0);
+    setIsMuted(false);
 
     try {
       callBridgeService.startCall(
@@ -109,6 +110,7 @@ export const ResponderCallModal: React.FC<ResponderCallModalProps> = ({
     setCallingMode(false);
     setCallState('IDLE');
     setCallDuration(0);
+    setIsMuted(false);
     if (onConfirmContact && incident) {
       onConfirmContact(incident.id);
     }

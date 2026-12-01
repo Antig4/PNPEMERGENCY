@@ -29,12 +29,14 @@ function IncomingCallBanner() {
         setCall(null);
         setLocalState('IDLE');
         setDuration(0);
+        setIsMuted(false);
       } else if (event.status === 'RINGING') {
         setCall({ ...event });
         setLocalState('INCOMING');
         setDuration(0);
+        setIsMuted(false);
       } else if (event.status === 'CONNECTED') {
-        setCall((prev) => (prev ? { ...prev, status: 'CONNECTED' } : null));
+        setCall((prev) => (prev ? { ...prev, status: 'CONNECTED' } : { ...event }));
         setLocalState('CONNECTED');
         setDuration(0);
       }
@@ -67,6 +69,8 @@ function IncomingCallBanner() {
 
   const handleAnswer = () => {
     setLocalState('CONNECTED');
+    setDuration(0);
+    setIsMuted(false);
     callBridgeService.acceptCall();
   };
 
@@ -74,6 +78,7 @@ function IncomingCallBanner() {
     callBridgeService.endCall();
     setCall(null);
     setLocalState('IDLE');
+    setIsMuted(false);
   };
 
   return (

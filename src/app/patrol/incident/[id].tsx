@@ -64,7 +64,9 @@ function OutgoingCallOverlay({
       if (evt.status === 'CONNECTED') {
         setPhase('CONNECTED');
         setSeconds(0);
+        setIsMuted(false);
       } else if (evt.status === 'ENDED') {
+        setIsMuted(false);
         onEnd();
       }
     });

@@ -31,6 +31,8 @@ class CallBridgeService {
   private isCallInitiator: boolean = false;
   /** Guards against double-starting voice (e.g. acceptCall + server sync loop both fire CONNECTED) */
   private voiceStarted: boolean = false;
+  /** Tracks whether current local call state has been confirmed persisted on server */
+  private serverConfirmedCall: boolean = false;
 
   constructor() {
     // 1. Web browser local optimizations (BroadcastChannel, localStorage)
@@ -77,14 +79,26 @@ class CallBridgeService {
   }
 
   private startServerSignalingSync() {
-    if (this.serverSyncInterval) clearInterval(this.serverSyncInterval);
+    if (this.serverSyncInterval) {
+      clearTimeout(this.serverSyncInterval);
+      this.serverSyncInterval = null;
+    }
 
-    // Adaptive polling: 1200ms during an active call, 3500ms when idle
+    const scheduleNext = () => {
+      const delay = this.currentCall && this.currentCall.status !== 'ENDED' ? 1000 : 3200;
+      this.serverSyncInterval = setTimeout(runSync, delay);
+    };
+
+    // Adaptive polling: 1000ms during an active call, 3200ms when idle
     const runSync = async () => {
-      if (this.isServerSyncing) return;
+      if (this.isServerSyncing) {
+        scheduleNext();
+        return;
+      }
 
       // When tab is hidden and no call is ringing/connected, throttle sync to save backend threads
       if (typeof document !== 'undefined' && document.hidden && (!this.currentCall || this.currentCall.status === 'ENDED')) {
+        scheduleNext();
         return;
       }
 
@@ -96,6 +110,7 @@ class CallBridgeService {
           const serverCall = res.data;
 
           if (serverCall && serverCall.status) {
+            this.serverConfirmedCall = true;
             const mappedEvent: CallBridgeEvent = {
               status: serverCall.status,
               callerName: serverCall.callerName || '',
@@ -114,15 +129,23 @@ class CallBridgeService {
             // If this client did NOT initiate the station call (e.g. an on-duty Patrol Officer),
             // completely ignore it so the officer's device never rings or intercepts the station call.
             if (mappedEvent.role === 'STATION' && !this.isCallInitiator) {
-              this.isServerSyncing = false;
               return;
             }
 
             const previousStatus = this.currentCall?.status;
-            const statusChanged = !this.currentCall || previousStatus !== mappedEvent.status;
+            const channelChanged = Boolean(
+              this.currentCall?.channelName &&
+              mappedEvent.channelName &&
+              this.currentCall.channelName !== mappedEvent.channelName
+            );
+            const statusChanged = !this.currentCall || previousStatus !== mappedEvent.status || channelChanged;
 
             if (statusChanged) {
-              this.currentCall = mappedEvent;
+              if (channelChanged && mappedEvent.status === 'RINGING') {
+                this.voiceStarted = false;
+              }
+              const targetChannel = mappedEvent.channelName || this.currentCall?.channelName;
+              this.currentCall = { ...mappedEvent, channelName: targetChannel };
               const msSinceLocalAction = Date.now() - this.lastLocalActionTime;
               const isRemoteEvent = msSinceLocalAction > 800;
 
@@ -154,23 +177,23 @@ class CallBridgeService {
                       : (mappedEvent.initiatorRole === 'PATROL_OFFICER' ? 'CITIZEN' : 'PATROL');
                   }
                   this.activeRole = roleToUse;
-                  realtimeVoiceService.start(roleToUse, this.isCallInitiator, mappedEvent.channelName).catch(() => {});
+                  realtimeVoiceService.start(roleToUse, this.isCallInitiator, targetChannel).catch(() => {});
                 }
               } else if (mappedEvent.status === 'ENDED') {
                 this.voiceStarted = false;
+                this.serverConfirmedCall = false;
                 this.activeRole = null;
                 this.isCallInitiator = false;
                 callAudioService.playEnded();
                 realtimeVoiceService.stop().catch(() => {});
               }
 
-              this.notifyListeners(mappedEvent);
+              this.notifyListeners(this.currentCall);
             }
           } else {
-            // Server has no active call session.
+            // Server has no active call session. Hold off briefly only if local start signal is still in-flight.
             const msSinceLocalAction = Date.now() - this.lastLocalActionTime;
-            if (msSinceLocalAction < 12000 && this.currentCall) {
-              this.isServerSyncing = false;
+            if (!this.serverConfirmedCall && msSinceLocalAction < 12000 && this.currentCall) {
               return;
             }
 
@@ -184,6 +207,7 @@ class CallBridgeService {
               };
               this.currentCall = null;
               this.voiceStarted = false;
+              this.serverConfirmedCall = false;
               this.activeRole = null;
               this.isCallInitiator = false;
               callAudioService.stopAll();
@@ -196,11 +220,11 @@ class CallBridgeService {
         // Silent catch for network jitter
       } finally {
         this.isServerSyncing = false;
+        scheduleNext();
       }
     };
 
-    // Poll every 3500ms when idle to avoid saturating development PHP server
-    this.serverSyncInterval = setInterval(runSync, 3500);
+    scheduleNext();
   }
 
   private handleIncomingEvent(evt: CallBridgeEvent) {
@@ -292,9 +316,10 @@ class CallBridgeService {
     // 2. Central Server Signaling Push (Connects Phone <-> PC across network)
     try {
       if (evt.status === 'ENDED') {
+        this.serverConfirmedCall = false;
         api.request('/call/end', { method: 'POST' }).catch(() => {});
       } else {
-        api.request('/call/signal', {
+        api.request<{ success: boolean }>('/call/signal', {
           method: 'POST',
           body: JSON.stringify({
             status: evt.status,
@@ -306,6 +331,10 @@ class CallBridgeService {
             channel_name: evt.channelName,
             timestamp: evt.timestamp,
           }),
+        }).then((res) => {
+          if (res?.success && this.currentCall) {
+            this.serverConfirmedCall = true;
+          }
         }).catch(() => {});
       }
     } catch (_) {}
@@ -322,6 +351,9 @@ class CallBridgeService {
     incidentId?: string
   ) {
     this.lastLocalActionTime = Date.now();
+    this.voiceStarted = false;
+    this.serverConfirmedCall = false;
+    realtimeVoiceService.stop().catch(() => {});
     this.isCallInitiator = true;
     this.activeRole = initiatorRole === 'PATROL_OFFICER' ? 'PATROL' : 'CITIZEN';
     const ts = Date.now();
@@ -379,6 +411,7 @@ class CallBridgeService {
     this.isEnding = true;
     this.lastLocalActionTime = Date.now();
     this.voiceStarted = false;
+    this.serverConfirmedCall = false;
     this.activeRole = null;
     this.isCallInitiator = false;
     try {

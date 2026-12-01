@@ -34,6 +34,8 @@ Route::prefix('call')->group(function () {
     Route::get('/signal', [\App\Http\Controllers\Api\CallController::class, 'getActiveCall']);
     Route::post('/end', [\App\Http\Controllers\Api\CallController::class, 'endCall']);
     Route::get('/agora-token', [\App\Http\Controllers\Api\CallController::class, 'getAgoraToken']);
+    Route::post('/transport', [\App\Http\Controllers\Api\CallController::class, 'reportTransport']);
+    Route::get('/transport', [\App\Http\Controllers\Api\CallController::class, 'getTransport']);
 
     // WebRTC SDP / ICE candidate relay (enables real two-way voice audio)
     Route::post('/webrtc-signal', [\App\Http\Controllers\Api\CallController::class, 'sendWebRTCSignal']);

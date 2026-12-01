@@ -9,7 +9,7 @@
  *      Records 800ms audio chunks via expo-audio and relays via Laravel.
  */
 
-import { Platform } from 'react-native';
+import { Platform, PermissionsAndroid } from 'react-native';
 import AudioModule from 'expo-audio/build/AudioModule';
 import {
   requestRecordingPermissionsAsync,
@@ -66,6 +66,44 @@ class RealtimeVoiceService {
   private agoraEngine: any = null;
   private agoraHandler: any = null;
   private sessionSeq = 0;
+  private hasRemoteAgoraUser = false;
+  private peerWatchTimer: any = null;
+
+  private reportTransport(role: 'PATROL' | 'CITIZEN', transport: 'agora' | 'chunks'): void {
+    fetch(`${API_BASE_URL}/call/transport`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, transport }),
+    }).catch(() => {});
+  }
+
+  private async ensureMicPermission(): Promise<boolean> {
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (perm.status === 'granted') {
+        if (Platform.OS === 'android') {
+          try {
+            const hasPerm = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+            if (!hasPerm) {
+              const req = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+              return req === PermissionsAndroid.RESULTS.GRANTED;
+            }
+          } catch (_) {}
+        }
+        return true;
+      }
+
+      if (Platform.OS === 'android') {
+        try {
+          const req = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+          return req === PermissionsAndroid.RESULTS.GRANTED;
+        } catch (_) {}
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
 
   async start(myRole: 'PATROL' | 'CITIZEN', _isInitiator = true, channelName?: string): Promise<void> {
     await this.stop();
@@ -74,6 +112,7 @@ class RealtimeVoiceService {
     this.isActive = true;
     this.myRole = myRole;
     this.isMuted = false;
+    this.hasRemoteAgoraUser = false;
     this.nativeSeq = 0;         // Reset seq counter for fresh call session
     this.lastReceivedSeq = 0;
     this.playbackQueue = [];
@@ -86,9 +125,9 @@ class RealtimeVoiceService {
       return;
     }
 
-    const perm = await requestRecordingPermissionsAsync();
-    if (perm.status !== 'granted') {
-      console.warn('[RealtimeVoice] Mic permission denied:', perm.status);
+    const granted = await this.ensureMicPermission();
+    if (!granted) {
+      console.warn('[RealtimeVoice] Mic permission denied');
       return;
     }
 
@@ -96,13 +135,86 @@ class RealtimeVoiceService {
 
     // 1. Try real-time Agora RTC when native SDK is compiled into the build (APK / Dev Client)
     const agoraStarted = await this.startAgoraNative(myRole, mySession, channelName);
-    if (agoraStarted || !this.isActive || mySession !== this.sessionSeq) {
+    if (agoraStarted) {
+      this.startPeerTransportWatcher(myRole, mySession);
       return;
     }
 
-    // 2. Fallback to expo-audio chunk relay (Expo Go or when AGORA_APP_ID is unset)
-    await this.startNativeEngine();
-    this.startVoiceChunksPolling();
+    if (!this.isActive || mySession !== this.sessionSeq) {
+      return;
+    }
+
+    // 2. Fallback to expo-audio chunk relay (Expo Go, unset AGORA_APP_ID, or peer uses chunks)
+    this.reportTransport(myRole, 'chunks');
+    await this.startNativeEngine(mySession);
+    if (!this.isActive || mySession !== this.sessionSeq) return;
+    this.startVoiceChunksPolling(mySession);
+  }
+
+  private teardownAgoraEngine(): void {
+    if (this.peerWatchTimer) {
+      clearInterval(this.peerWatchTimer);
+      this.peerWatchTimer = null;
+    }
+    this.hasRemoteAgoraUser = false;
+    if (this.agoraEngine) {
+      const engine = this.agoraEngine;
+      const handler = this.agoraHandler;
+      this.agoraEngine = null;
+      this.agoraHandler = null;
+      try { engine.leaveChannel(); } catch (_) {}
+      try { if (handler) engine.unregisterEventHandler?.(handler); } catch (_) {}
+      try { engine.release?.(); } catch (_) {}
+    }
+  }
+
+  private startPeerTransportWatcher(myRole: 'PATROL' | 'CITIZEN', mySession: number): void {
+    if (this.peerWatchTimer) {
+      clearInterval(this.peerWatchTimer);
+      this.peerWatchTimer = null;
+    }
+
+    let checks = 0;
+    this.peerWatchTimer = setInterval(async () => {
+      if (!this.isActive || mySession !== this.sessionSeq) {
+        if (this.peerWatchTimer) {
+          clearInterval(this.peerWatchTimer);
+          this.peerWatchTimer = null;
+        }
+        return;
+      }
+
+      if (this.hasRemoteAgoraUser) {
+        clearInterval(this.peerWatchTimer);
+        this.peerWatchTimer = null;
+        return;
+      }
+
+      checks++;
+      if (checks > 20) {
+        clearInterval(this.peerWatchTimer);
+        this.peerWatchTimer = null;
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE_URL}/call/transport?role=${myRole}`);
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!this.isActive || mySession !== this.sessionSeq || this.hasRemoteAgoraUser) return;
+
+        if (json?.peer_requires_chunks) {
+          console.log('[RealtimeVoice] Remote peer uses chunk bridge — switching cleanly to chunk relay.');
+          this.teardownAgoraEngine();
+          if (!this.isActive || mySession !== this.sessionSeq) return;
+          this.reportTransport(myRole, 'chunks');
+          await this.startNativeEngine(mySession);
+          if (this.isActive && mySession === this.sessionSeq) {
+            this.startVoiceChunksPolling(mySession);
+          }
+        }
+      } catch (_) {}
+    }, 1500);
   }
 
   private async startAgoraNative(myRole: 'PATROL' | 'CITIZEN', mySession: number, channelName?: string): Promise<boolean> {
@@ -113,7 +225,7 @@ class RealtimeVoiceService {
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
       const qs = new URLSearchParams({ role: myRole });
       if (channelName) qs.set('channel', channelName);
 
@@ -128,29 +240,72 @@ class RealtimeVoiceService {
         return false;
       }
 
+      if (cfg.peerRequiresChunks) {
+        console.log('[AgoraNative] Peer requires chunk relay — skipping Agora.');
+        return false;
+      }
+
       if (!this.isActive || mySession !== this.sessionSeq) return false;
 
       const Agora = require('react-native-agora');
       const engine = Agora.createAgoraRtcEngine();
 
-      engine.initialize({
+      const initCode = engine.initialize({
         appId: cfg.appId,
         channelProfile: Agora.ChannelProfileType.ChannelProfileCommunication,
+        audioScenario: Agora.AudioScenarioType.AudioScenarioDefault,
       });
+      if (typeof initCode === 'number' && initCode < 0 && initCode !== -7) {
+        console.warn('[AgoraNative] initialize failed with code:', initCode);
+        return false;
+      }
+
       engine.enableAudio();
+      engine.enableLocalAudio(true);
       engine.setAudioProfile(
         Agora.AudioProfileType.AudioProfileDefault,
-        Agora.AudioScenarioType.AudioScenarioMeeting
+        Agora.AudioScenarioType.AudioScenarioDefault
       );
+      engine.setClientRole(Agora.ClientRoleType.ClientRoleBroadcaster);
       engine.setDefaultAudioRouteToSpeakerphone(true);
       engine.setEnableSpeakerphone(true);
+      engine.muteLocalAudioStream(this.isMuted);
+      engine.muteAllRemoteAudioStreams(false);
 
       const handler = {
         onJoinChannelSuccess: (_connection: any, elapsed: number) => {
           console.log(`[AgoraNative] Joined channel="${cfg.channel}" uid=${cfg.uid} in ${elapsed}ms`);
+          try {
+            engine.setDefaultAudioRouteToSpeakerphone(true);
+            engine.setEnableSpeakerphone(true);
+            engine.enableLocalAudio(true);
+            engine.muteLocalAudioStream(this.isMuted);
+            engine.muteAllRemoteAudioStreams(false);
+            engine.adjustRecordingSignalVolume(100);
+            engine.adjustPlaybackSignalVolume(100);
+          } catch (_) {}
         },
         onUserJoined: (_connection: any, remoteUid: number) => {
           console.log(`[AgoraNative] Remote peer joined uid=${remoteUid}`);
+          this.hasRemoteAgoraUser = true;
+          try {
+            engine.muteRemoteAudioStream(remoteUid, false);
+            engine.setEnableSpeakerphone(true);
+          } catch (_) {}
+        },
+        onRemoteAudioStateChanged: (_connection: any, remoteUid: number, state: number, reason: number) => {
+          if (state === 2) {
+            this.hasRemoteAgoraUser = true;
+          }
+          console.log(`[AgoraNative] Remote audio uid=${remoteUid} state=${state} reason=${reason}`);
+        },
+        onAudioRoutingChanged: (routing: number) => {
+          // 2 = Earpiece, 0 = Default; keep loudspeaker active unless wired/BT headset connected
+          if (routing === 2 || routing === 0) {
+            try {
+              engine.setEnableSpeakerphone(true);
+            } catch (_) {}
+          }
         },
         onError: (err: any, msg: string) => {
           console.warn('[AgoraNative] SDK error:', err, msg);
@@ -172,14 +327,15 @@ class RealtimeVoiceService {
       }
 
       if (!this.isActive || mySession !== this.sessionSeq) {
-        try { engine.unregisterEventHandler?.(handler); } catch (_) {}
         try { engine.leaveChannel(); } catch (_) {}
+        try { engine.unregisterEventHandler?.(handler); } catch (_) {}
         try { engine.release?.(); } catch (_) {}
         return false;
       }
 
       this.agoraEngine = engine;
       this.agoraHandler = handler;
+      this.reportTransport(myRole, 'agora');
       return true;
     } catch (err: any) {
       console.warn('[AgoraNative] Setup error, falling back to chunk bridge:', err?.message || err);
@@ -191,15 +347,7 @@ class RealtimeVoiceService {
     this.isActive = false;
     this.sessionSeq++;
 
-    if (this.agoraEngine) {
-      const engine = this.agoraEngine;
-      const handler = this.agoraHandler;
-      this.agoraEngine = null;
-      this.agoraHandler = null;
-      try { if (handler) engine.unregisterEventHandler?.(handler); } catch (_) {}
-      try { engine.leaveChannel(); } catch (_) {}
-      try { engine.release?.(); } catch (_) {}
-    }
+    this.teardownAgoraEngine();
 
     if (this.nativeRecordTimer) { clearTimeout(this.nativeRecordTimer); this.nativeRecordTimer = null; }
     if (this.pollVoiceTimer) { clearInterval(this.pollVoiceTimer); this.pollVoiceTimer = null; }
@@ -220,23 +368,18 @@ class RealtimeVoiceService {
     console.log('[RealtimeVoice] Native voice stopped.');
   }
 
-  private async startNativeEngine(): Promise<void> {
+  private async startNativeEngine(mySession: number): Promise<void> {
     try {
-      // 1. Microphone permission
-      const perm = await requestRecordingPermissionsAsync();
-      if (perm.status !== 'granted') {
-        console.warn('[RealtimeVoice] Mic permission denied:', perm.status);
-        return;
-      }
+      if (!this.isActive || mySession !== this.sessionSeq) return;
 
-      // 2. Gracefully request notification permissions if available on Android
+      // 1. Gracefully request notification permissions if available on Android
       try {
         if (typeof (AudioModule as any)?.requestNotificationPermissionsAsync === 'function') {
           await (AudioModule as any).requestNotificationPermissionsAsync();
         }
       } catch (_) {}
 
-      // 3. Audio Session configuration
+      // 2. Audio Session configuration
       // CRITICAL: allowsBackgroundRecording MUST be false!
       // Setting allowsBackgroundRecording to true triggers an Android Foreground Service
       // which requires POST_NOTIFICATIONS permission and native AndroidManifest foreground service setup.
@@ -253,21 +396,22 @@ class RealtimeVoiceService {
         console.warn('[RealtimeVoice] setAudioModeAsync (non-fatal):', e);
       }
 
-      this.startNativeRecordLoop();
+      if (!this.isActive || mySession !== this.sessionSeq) return;
+      this.startNativeRecordLoop(mySession);
     } catch (e: any) {
       console.warn('[RealtimeVoice] Native engine start error:', e?.message || e);
     }
   }
 
-  private startNativeRecordLoop(): void {
+  private startNativeRecordLoop(mySession: number): void {
     const AudioRecorderClass = AudioModule?.AudioRecorder;
-    if (!this.isActive || !AudioRecorderClass) {
+    if (!this.isActive || mySession !== this.sessionSeq || !AudioRecorderClass) {
       console.warn('[RealtimeVoice] AudioRecorder not available');
       return;
     }
 
     const recordCycle = async () => {
-      if (!this.isActive) return;
+      if (!this.isActive || mySession !== this.sessionSeq) return;
 
       let recorder: any = null;
       try {
@@ -276,6 +420,10 @@ class RealtimeVoiceService {
         this.currentRecorder = recorder;
 
         await recorder.prepareToRecordAsync();
+        if (!this.isActive || mySession !== this.sessionSeq) {
+          this.currentRecorder = null;
+          return;
+        }
         recorder.record();
 
         // Record 800ms slice
@@ -283,7 +431,7 @@ class RealtimeVoiceService {
           this.nativeRecordTimer = setTimeout(resolve, 800);
         });
 
-        if (!this.isActive) {
+        if (!this.isActive || mySession !== this.sessionSeq) {
           try { await recorder.stop(); } catch (_) {}
           this.currentRecorder = null;
           return;
@@ -299,7 +447,7 @@ class RealtimeVoiceService {
           null;
         this.currentRecorder = null;
 
-        if (uri && this.isActive && !this.isMuted) {
+        if (uri && this.isActive && mySession === this.sessionSeq && !this.isMuted) {
           this.nativeSeq++;
           const seq = this.nativeSeq;
 
@@ -329,12 +477,12 @@ class RealtimeVoiceService {
       } catch (e: any) {
         console.warn('[RealtimeVoice] Record cycle error:', e?.message || e);
         this.currentRecorder = null;
-        if (this.isActive) {
+        if (this.isActive && mySession === this.sessionSeq) {
           await new Promise<void>((resolve) => { this.nativeRecordTimer = setTimeout(resolve, 800); });
         }
       }
 
-      if (this.isActive) {
+      if (this.isActive && mySession === this.sessionSeq) {
         this.nativeRecordTimer = setTimeout(recordCycle, 50);
       }
     };
@@ -342,11 +490,11 @@ class RealtimeVoiceService {
     recordCycle();
   }
 
-  private startVoiceChunksPolling(): void {
+  private startVoiceChunksPolling(mySession: number): void {
     if (this.pollVoiceTimer) clearInterval(this.pollVoiceTimer);
 
     this.pollVoiceTimer = setInterval(async () => {
-      if (!this.isActive) {
+      if (!this.isActive || mySession !== this.sessionSeq) {
         clearInterval(this.pollVoiceTimer);
         this.pollVoiceTimer = null;
         return;
@@ -357,6 +505,7 @@ class RealtimeVoiceService {
         );
         if (!res.ok) return;
         const json = await res.json();
+        if (!this.isActive || mySession !== this.sessionSeq) return;
 
         // If server reports no active call, auto-terminate this voice session
         if (json?.call_active === false) {
@@ -372,18 +521,18 @@ class RealtimeVoiceService {
             this.playbackQueue.push(chunk);
           }
         }
-        this.drainPlaybackQueue();
+        this.drainPlaybackQueue(mySession);
       } catch (_) {}
-    }, 1500);
+    }, 1200);
   }
 
-  private async drainPlaybackQueue(): Promise<void> {
-    if (this.isPlayingQueue || this.playbackQueue.length === 0 || !this.isActive) return;
+  private async drainPlaybackQueue(mySession: number): Promise<void> {
+    if (this.isPlayingQueue || this.playbackQueue.length === 0 || !this.isActive || mySession !== this.sessionSeq) return;
     this.isPlayingQueue = true;
 
     const host = API_BASE_URL.replace(/\/api\/?$/, '');
 
-    while (this.playbackQueue.length > 0 && this.isActive) {
+    while (this.playbackQueue.length > 0 && this.isActive && mySession === this.sessionSeq) {
       const chunk = this.playbackQueue.shift()!;
       try {
         let audioUri: string | null = null;
