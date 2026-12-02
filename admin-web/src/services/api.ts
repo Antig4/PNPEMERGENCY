@@ -1,8 +1,9 @@
 import axios from 'axios';
+import { API_BASE_URL } from '../utils/apiUrl';
 
 // Base API instance targeting Laravel Sanctum REST API
 export const api = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
     'Accept': 'application/json',

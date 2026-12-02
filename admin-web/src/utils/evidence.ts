@@ -1,3 +1,5 @@
+import { API_ORIGIN } from './apiUrl';
+
 const EVIDENCE_PATH_REGEX = /(?:^|\/)(?:api\/evidence|storage\/evidence)\/(photos|videos)\/([^/?#]+)/i;
 
 export function isLocalDeviceUri(uri?: string | null): boolean {
@@ -27,7 +29,7 @@ export function normalizeWebEvidenceUrl(rawUrl?: string | null): string | undefi
 
   const match = trimmed.match(EVIDENCE_PATH_REGEX);
   if (match) {
-    return `/api/evidence/${match[1].toLowerCase()}/${match[2]}`;
+    return `${API_ORIGIN}/api/evidence/${match[1].toLowerCase()}/${match[2]}`;
   }
 
   return trimmed;

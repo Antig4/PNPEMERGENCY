@@ -4,6 +4,7 @@
  * Prioritizes custom uploaded station logos persisted in backend storage,
  * falling back to built-in official BCPO / BCPS1–BCPS6 station seals.
  */
+import { API_ORIGIN } from './apiUrl';
 
 const CUSTOM_LOGO_REGEX = /(?:^|\/)(?:api\/station-logos|storage\/stations\/custom)\/([^/?#]+)/i;
 
@@ -18,7 +19,7 @@ export function normalizeStationLogoUrl(rawUrl?: string | null): string | undefi
 
   const match = trimmed.match(CUSTOM_LOGO_REGEX);
   if (match) {
-    return `/api/station-logos/${match[1]}`;
+    return `${API_ORIGIN}/api/station-logos/${match[1]}`;
   }
 
   return trimmed;
