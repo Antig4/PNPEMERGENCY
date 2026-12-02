@@ -34,3 +34,10 @@ export interface LoginDTO {
   email: string;
   password: string;
 }
+
+export interface UpdateCitizenProfileDTO {
+  fullName: string;
+  mobileNumber: string;
+  email: string;
+  password?: string;
+}

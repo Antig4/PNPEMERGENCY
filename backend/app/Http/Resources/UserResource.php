@@ -28,6 +28,7 @@ class UserResource extends JsonResource
                 'name' => $station->station_name,
                 'address' => $station->address,
                 'contact_number' => $station->contact_number,
+                'logo_url' => \App\Models\PoliceStation::resolveLogoUrl($station->logo_url, $request),
                 'latitude' => (float) $station->latitude,
                 'longitude' => (float) $station->longitude,
             ] : null,

@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\PoliceStation;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -17,6 +18,7 @@ class PoliceStationResource extends JsonResource
             'latitude' => (float) $this->latitude,
             'longitude' => (float) $this->longitude,
             'contact_number' => $this->contact_number,
+            'logo_url' => PoliceStation::resolveLogoUrl($this->logo_url, $request),
             'status' => $this->status,
         ];
     }

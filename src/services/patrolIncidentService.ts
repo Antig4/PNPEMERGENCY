@@ -1,6 +1,8 @@
 import { Incident } from '../types/incident';
 import { DeclineReason, ResolutionOutcome } from '../types/patrol';
 import { api } from './api';
+import { buildIncidentAttachments, resolveMobileEvidenceUrl } from '../utils/evidence';
+import { resolveIncidentCallerInfo } from '../utils/callerInfo';
 
 /**
  * Retry a network call up to `maxAttempts` times when a network error occurs.
@@ -194,24 +196,30 @@ export const patrolIncidentService = {
     const assignedPatrol = data.assigned_patrol || data.patrol_officer || {};
     const assignedStation = data.assigned_station || data.police_station || {};
     const citizen = data.citizen || {};
+    const caller = resolveIncidentCallerInfo(data);
 
     return {
       id: String(data.id || data.reference_number),
       referenceNumber: data.reference_number || data.referenceNumber,
       emergencyType: data.emergency_type || data.emergencyType || 'CRIME_POLICE',
+      callMethod: caller.callMethod,
+      callerName: caller.callerName,
+      callerPhone: caller.callerPhone,
+      locationDetails: data.location_details || undefined,
+      barangay: data.barangay || undefined,
       status: data.status || 'NEW',
       latitude: Number(data.latitude),
       longitude: Number(data.longitude),
       accuracy: data.location_accuracy ? Number(data.location_accuracy) : 10,
       locationAccuracy: data.location_accuracy ? Number(data.location_accuracy) : 10,
       description: data.description || '',
-      photoUrl: data.photo_url || data.photoUrl || undefined,
-      videoUrl: data.video_url || data.videoUrl || undefined,
+      photoUrl: resolveMobileEvidenceUrl(data.photo_url || data.photoUrl),
+      videoUrl: resolveMobileEvidenceUrl(data.video_url || data.videoUrl),
       distanceKm: data.distance_km !== undefined ? Number(data.distance_km) : undefined,
       citizenId: String(citizen.id || data.citizen_id || ''),
-      citizenName: citizen.full_name || citizen.name || data.citizen_name || 'Citizen Informant',
-      contactNumber: citizen.mobile_number || data.citizen_mobile || '',
-      citizenMobile: citizen.mobile_number || data.citizen_mobile || '',
+      citizenName: caller.citizenName,
+      contactNumber: caller.contactNumber,
+      citizenMobile: caller.contactNumber,
       assignedPatrolId: assignedPatrol.id ? String(assignedPatrol.id) : undefined,
       assignedPatrolBadge: assignedPatrol.badge_number || assignedPatrol.badgeNumber,
       assignedPatrolName: assignedPatrol.patrol_unit_name || assignedPatrol.unitName || assignedPatrol.officer_name,
@@ -219,6 +227,11 @@ export const patrolIncidentService = {
       assignedStationName: assignedStation.station_name || assignedStation.stationName,
       timestamp: data.reported_at || data.created_at || new Date().toISOString(),
       statusHistory: [],
+      attachments: buildIncidentAttachments(
+        resolveMobileEvidenceUrl(data.photo_url || data.photoUrl),
+        resolveMobileEvidenceUrl(data.video_url || data.videoUrl),
+        data.reported_at || data.created_at || new Date().toISOString()
+      ),
     } as unknown as Incident;
   }
 };

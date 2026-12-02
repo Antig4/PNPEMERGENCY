@@ -49,6 +49,11 @@ class RealtimeVoiceServiceWeb {
   private hasRemoteAgoraUser = false;
   private peerWatchTimer: any = null;
   private autoplayBound = false;
+  private activeTransport: 'agora' | 'chunks' | null = null;
+
+  getActiveTransport(): 'agora' | 'chunks' | null {
+    return this.activeTransport;
+  }
 
   private reportTransport(role: 'PATROL' | 'CITIZEN', transport: 'agora' | 'chunks'): void {
     fetch(`${API_BASE_URL}/call/transport`, {
@@ -101,6 +106,7 @@ class RealtimeVoiceServiceWeb {
 
     const agoraStarted = await this.startAgoraWeb(myRole, mySession, channelName);
     if (agoraStarted) {
+      this.activeTransport = 'agora';
       this.startPeerTransportWatcher(myRole, mySession);
       return;
     }
@@ -109,6 +115,7 @@ class RealtimeVoiceServiceWeb {
       return;
     }
 
+    this.activeTransport = 'chunks';
     this.reportTransport(myRole, 'chunks');
     await this.startMedia();
     if (!this.isActive || mySession !== this.sessionSeq) return;
@@ -166,6 +173,7 @@ class RealtimeVoiceServiceWeb {
           console.log('[RealtimeVoice-Web] Peer requires chunk relay — switching cleanly.');
           await this.teardownAgoraWeb();
           if (!this.isActive || mySession !== this.sessionSeq) return;
+          this.activeTransport = 'chunks';
           this.reportTransport(myRole, 'chunks');
           await this.startMedia();
           if (this.isActive && mySession === this.sessionSeq) {
@@ -262,6 +270,7 @@ class RealtimeVoiceServiceWeb {
 
   async stop(): Promise<void> {
     this.isActive = false;
+    this.activeTransport = null;
     this.sessionSeq++;
     this.webrtcConnected = false;
 

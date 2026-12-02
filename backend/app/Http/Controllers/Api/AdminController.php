@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\Incident;
 use App\Models\PatrolOfficer;
 use App\Models\PoliceStation;
+use App\Models\CommandCenterProfile;
 use App\Models\IncidentStatusHistory;
 use App\Http\Resources\IncidentResource;
 use App\Http\Resources\PatrolOfficerResource;
@@ -14,6 +15,8 @@ use App\Http\Resources\PoliceStationResource;
 use App\Services\DispatchService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 
 class AdminController extends Controller
 {
@@ -135,7 +138,7 @@ class AdminController extends Controller
     /**
      * List all police stations with officer and incident counts.
      */
-    public function stations()
+    public function stations(Request $request)
     {
         $stations = PoliceStation::withCount([
             'patrolOfficers as total_patrols',
@@ -155,13 +158,14 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $stations->map(function ($s) {
+            'data' => $stations->map(function ($s) use ($request) {
                 return [
                     'id' => (string) $s->id,
                     'station_name' => $s->station_name,
                     'station_code' => $s->station_code,
                     'address' => $s->address,
                     'contact_number' => $s->contact_number,
+                    'logo_url' => PoliceStation::resolveLogoUrl($s->logo_url, $request),
                     'latitude' => (float) $s->latitude,
                     'longitude' => (float) $s->longitude,
                     'total_patrols' => $s->total_patrols,
@@ -173,7 +177,7 @@ class AdminController extends Controller
     }
 
     /**
-     * Register a new police station.
+     * Register a new police station along with its desk login credentials.
      */
     public function storeStation(Request $request)
     {
@@ -182,20 +186,64 @@ class AdminController extends Controller
             'station_code'   => 'required|string|max:20|unique:police_stations,station_code',
             'address'        => 'required|string|max:255',
             'contact_number' => 'required|string|max:30',
+            'email'          => 'required|string|max:255',
+            'password'       => 'required|string|min:6|max:128',
             'latitude'       => 'nullable|numeric|between:-90,90',
             'longitude'      => 'nullable|numeric|between:-180,180',
             'status'         => 'nullable|in:ACTIVE,INACTIVE',
+            'logo_data'      => 'nullable|string',
         ]);
 
-        $station = PoliceStation::create([
-            'station_name'   => trim($validated['station_name']),
-            'station_code'   => strtoupper(trim($validated['station_code'])),
-            'address'        => trim($validated['address']),
-            'contact_number' => trim($validated['contact_number']),
-            'latitude'       => $validated['latitude'] ?? 8.9475,
-            'longitude'      => $validated['longitude'] ?? 125.5406,
-            'status'         => $validated['status'] ?? 'ACTIVE',
-        ]);
+        $loginIdentifier = strtolower(trim($validated['email']));
+        if (preg_match('/\s/', $loginIdentifier)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Email / Username cannot contain spaces.',
+                'errors' => ['email' => ['Email / Username cannot contain spaces.']],
+            ], 422);
+        }
+
+        if (User::whereRaw('LOWER(TRIM(email)) = ?', [$loginIdentifier])->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This Email / Username is already registered.',
+                'errors' => ['email' => ['This Email / Username is already in use.']],
+            ], 422);
+        }
+
+        $station = DB::transaction(function () use ($validated, $loginIdentifier) {
+            $stationName = trim($validated['station_name']);
+            $contactNumber = trim($validated['contact_number']);
+
+            $station = PoliceStation::create([
+                'station_name'   => $stationName,
+                'station_code'   => strtoupper(trim($validated['station_code'])),
+                'address'        => trim($validated['address']),
+                'contact_number' => $contactNumber,
+                'latitude'       => $validated['latitude'] ?? 8.9475,
+                'longitude'      => $validated['longitude'] ?? 125.5406,
+                'status'         => $validated['status'] ?? 'ACTIVE',
+            ]);
+
+            if (!empty($validated['logo_data'])) {
+                $logoPath = PoliceStation::saveBase64Logo($validated['logo_data'], $station->id);
+                if ($logoPath) {
+                    $station->update(['logo_url' => $logoPath]);
+                }
+            }
+
+            User::create([
+                'full_name'         => $stationName . ' Desk Officer',
+                'email'             => $loginIdentifier,
+                'mobile_number'     => $contactNumber,
+                'password'          => Hash::make($validated['password']),
+                'role'              => User::ROLE_STATION_USER,
+                'status'            => User::STATUS_ACTIVE,
+                'police_station_id' => $station->id,
+            ]);
+
+            return $station;
+        });
 
         return response()->json([
             'success' => true,
@@ -206,6 +254,7 @@ class AdminController extends Controller
                 'station_code'      => $station->station_code,
                 'address'           => $station->address,
                 'contact_number'    => $station->contact_number,
+                'logo_url'          => PoliceStation::resolveLogoUrl($station->logo_url, $request),
                 'latitude'          => (float) $station->latitude,
                 'longitude'         => (float) $station->longitude,
                 'total_patrols'     => 0,
@@ -348,12 +397,23 @@ class AdminController extends Controller
      * Permanently delete a RESOLVED or CANCELLED incident record.
      * Only allows deletion of finished incidents to protect active dispatch data.
      */
+    /**
+     * Archive an incident record (moves it to Settings > Archive; requires RESOLVED or CANCELLED status).
+     */
     public function destroy(Request $request, Incident $incident)
+    {
+        return $this->archiveIncident($request, $incident);
+    }
+
+    /**
+     * Soft-archive an incident record so it appears in Command Center Settings > Archive.
+     */
+    public function archiveIncident(Request $request, Incident $incident)
     {
         if (!in_array($incident->status, [Incident::STATUS_RESOLVED, Incident::STATUS_CANCELLED])) {
             return response()->json([
                 'success' => false,
-                'message' => 'Only RESOLVED or CANCELLED incidents can be deleted. Active incidents cannot be removed.',
+                'message' => 'Only RESOLVED or CANCELLED incidents can be archived. Active incidents cannot be archived.',
             ], 422);
         }
 
@@ -367,13 +427,11 @@ class AdminController extends Controller
             }
         }
 
-        // Hard delete the incident and all related history (cascade)
-        $incident->statusHistory()->delete();
         $incident->delete();
 
         return response()->json([
             'success' => true,
-            'message' => "Incident {$refNumber} permanently deleted from records.",
+            'message' => "Incident {$refNumber} moved to archive.",
         ]);
     }
 
@@ -416,6 +474,18 @@ class AdminController extends Controller
         // Filter: Emergency Type
         if ($request->filled('emergency_type') && $request->emergency_type !== 'ALL') {
             $query->where('emergency_type', $request->emergency_type);
+        }
+
+        // Filter: Call Method (VOICE_CALL / PHONE_CALL)
+        if ($request->filled('call_method') && $request->call_method !== 'ALL') {
+            if ($request->call_method === Incident::CALL_METHOD_VOICE) {
+                $query->where(function ($q) {
+                    $q->where('call_method', Incident::CALL_METHOD_VOICE)
+                        ->orWhereNull('call_method');
+                });
+            } else {
+                $query->where('call_method', $request->call_method);
+            }
         }
 
         $allIncidents = $query->orderBy('created_at', 'desc')->get();
@@ -557,9 +627,10 @@ class AdminController extends Controller
                 'id' => (string) $inc->id,
                 'reference_number' => $inc->reference_number,
                 'emergency_type' => $inc->emergency_type,
+                'call_method' => $inc->call_method ?: Incident::CALL_METHOD_VOICE,
                 'status' => $inc->status,
-                'citizen_name' => $inc->citizen?->full_name ?? 'Anonymous Citizen',
-                'citizen_mobile' => $inc->citizen?->mobile_number ?? 'N/A',
+                'citizen_name' => $inc->citizen?->full_name ?? ($inc->caller_name ?: 'Walk-in / Phone Caller'),
+                'citizen_mobile' => $inc->citizen?->mobile_number ?? ($inc->caller_phone ?: 'N/A'),
                 'station_name' => $inc->assignedStation?->station_name ?? $inc->policeStation?->station_name ?? 'Unassigned',
                 'station_code' => $inc->assignedStation?->station_code ?? $inc->policeStation?->station_code ?? 'N/A',
                 'patrol_name' => $inc->assignedPatrol?->patrol_unit_name ?? $inc->patrolOfficer?->patrol_unit_name ?? 'Unassigned',
@@ -591,5 +662,191 @@ class AdminController extends Controller
                 'incidents' => $reportList,
             ],
         ]);
+    }
+
+    /**
+     * List all soft-archived incidents for Settings > Archive.
+     */
+    public function archivedIncidents(Request $request)
+    {
+        $query = Incident::onlyTrashed()->with([
+            'citizen',
+            'patrolOfficer.user',
+            'policeStation',
+            'assignedPatrol.user',
+            'assignedStation',
+            'statusHistory',
+        ]);
+
+        if ($request->filled('search')) {
+            $search = trim((string) $request->input('search'));
+            $query->where(function ($q) use ($search) {
+                $q->where('reference_number', 'like', "%{$search}%")
+                    ->orWhere('emergency_type', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%");
+            });
+        }
+
+        $archived = $query->orderByDesc('deleted_at')->get();
+
+        return IncidentResource::collection($archived)->additional([
+            'success' => true,
+            'message' => 'Archived incidents retrieved.',
+        ]);
+    }
+
+    /**
+     * Restore a soft-archived incident back to active incident records.
+     */
+    public function restoreIncident(Request $request, string $id)
+    {
+        $incident = $this->findArchivedIncident($id);
+        if (!$incident) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Archived incident record not found.',
+            ], 404);
+        }
+
+        $incident->restore();
+        $incident->load(['citizen', 'patrolOfficer.user', 'policeStation', 'assignedPatrol.user', 'assignedStation', 'statusHistory']);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Incident {$incident->reference_number} restored to active records.",
+            'data' => new IncidentResource($incident),
+        ]);
+    }
+
+    /**
+     * Permanently erase a soft-archived incident and its status history from the database.
+     */
+    public function forceDeleteIncident(Request $request, string $id)
+    {
+        $incident = $this->findArchivedIncident($id);
+        if (!$incident) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Archived incident record not found.',
+            ], 404);
+        }
+
+        $refNumber = $incident->reference_number;
+
+        if ($incident->assigned_patrol_id) {
+            $patrol = PatrolOfficer::find($incident->assigned_patrol_id);
+            if ($patrol) {
+                $patrol->releaseToAvailableOrOffline();
+            }
+        }
+
+        $incident->statusHistory()->delete();
+        $incident->forceDelete();
+
+        return response()->json([
+            'success' => true,
+            'message' => "Incident {$refNumber} permanently deleted from records.",
+        ]);
+    }
+
+    /**
+     * Get the Command Center Information profile for Settings.
+     */
+    public function getCommandCenterProfile(Request $request)
+    {
+        $profile = CommandCenterProfile::current();
+
+        return response()->json([
+            'success' => true,
+            'data' => $this->formatCommandCenterProfile($profile, $request),
+        ]);
+    }
+
+    /**
+     * Update the Command Center Information profile, login credentials, and optional custom logo.
+     */
+    public function updateCommandCenterProfile(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'code' => 'required|string|max:50',
+            'address' => 'required|string|max:500',
+            'contact_number' => 'required|string|max:50',
+            'email' => 'required|string|max:150',
+            'password' => 'nullable|string|min:6|max:100',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'logo' => 'nullable|string|max:4000000',
+        ]);
+
+        $profile = CommandCenterProfile::current();
+        $logoPath = $profile->logo_url;
+
+        if (!empty($validated['logo'])) {
+            $savedLogoPath = PoliceStation::saveBase64Logo($validated['logo'], 'command-center');
+            if (!$savedLogoPath) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid logo image. Please upload a PNG, JPG, or WebP image.',
+                ], 422);
+            }
+
+            if ($logoPath && str_starts_with($logoPath, 'stations/custom/') && $logoPath !== $savedLogoPath) {
+                Storage::disk('public')->delete($logoPath);
+            }
+            $logoPath = $savedLogoPath;
+        }
+
+        DB::transaction(function () use ($request, $profile, $validated, $logoPath) {
+            if ($request->user()) {
+                $request->user()->updateLoginCredentials(
+                    $validated['email'],
+                    $validated['password'] ?? null
+                );
+            }
+
+            $profile->update([
+                'name' => trim($validated['name']),
+                'code' => strtoupper(trim($validated['code'])),
+                'address' => trim($validated['address']),
+                'contact_number' => trim($validated['contact_number']),
+                'latitude' => array_key_exists('latitude', $validated) && $validated['latitude'] !== null
+                    ? (float) $validated['latitude']
+                    : $profile->latitude,
+                'longitude' => array_key_exists('longitude', $validated) && $validated['longitude'] !== null
+                    ? (float) $validated['longitude']
+                    : $profile->longitude,
+                'logo_url' => $logoPath,
+            ]);
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Command Center information updated successfully.',
+            'data' => $this->formatCommandCenterProfile($profile->fresh(), $request),
+        ]);
+    }
+
+    private function findArchivedIncident(string $id): ?Incident
+    {
+        return Incident::onlyTrashed()
+            ->where(function ($q) use ($id) {
+                $q->where('id', $id)->orWhere('reference_number', $id);
+            })
+            ->first();
+    }
+
+    private function formatCommandCenterProfile(CommandCenterProfile $profile, Request $request): array
+    {
+        return [
+            'id' => (string) $profile->id,
+            'name' => $profile->name,
+            'code' => $profile->code,
+            'address' => $profile->address,
+            'contact_number' => $profile->contact_number,
+            'email' => $request->user()?->fresh()?->email ?? 'admin@emergencylink.ph',
+            'logo_url' => PoliceStation::resolveLogoUrl($profile->logo_url, $request),
+            'updated_at' => $profile->updated_at?->toIso8601String(),
+        ];
     }
 }

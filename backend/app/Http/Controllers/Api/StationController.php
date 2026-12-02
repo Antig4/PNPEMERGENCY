@@ -11,6 +11,7 @@ use App\Http\Resources\IncidentResource;
 use App\Http\Resources\PatrolOfficerResource;
 use App\Http\Resources\PoliceStationResource;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class StationController extends Controller
 {
@@ -235,9 +236,144 @@ class StationController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
-                'user' => $request->user(),
+                'user' => new \App\Http\Resources\UserResource($request->user()->fresh('policeStation')),
                 'station' => $station ? new PoliceStationResource($station) : null,
             ],
+        ]);
+    }
+
+    /**
+     * Update station details, coordinates, and custom insignia logo for the authenticated station.
+     */
+    public function updateProfile(Request $request)
+    {
+        $stationId = $this->resolveStationId($request);
+        if (!$stationId) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No assigned police station found for your account.',
+            ], 403);
+        }
+
+        $station = PoliceStation::find($stationId);
+        if (!$station) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Police station record not found.',
+            ], 404);
+        }
+
+        $validated = $request->validate([
+            'station_name'   => 'required|string|max:150',
+            'station_code'   => [
+                'required',
+                'string',
+                'max:20',
+                'regex:/^[A-Za-z0-9\-_]+$/',
+                \Illuminate\Validation\Rule::unique('police_stations', 'station_code')->ignore($station->id),
+            ],
+            'address'        => 'required|string|max:255',
+            'email'          => 'nullable|string|max:150',
+            'password'       => 'nullable|string|min:6|max:100',
+            'contact_number' => 'required|string|max:30',
+            'latitude'       => 'required|numeric|between:-90,90',
+            'longitude'      => 'required|numeric|between:-180,180',
+            'logo_data'      => 'nullable|string',
+            'logo'           => 'nullable|image|max:5120',
+        ]);
+
+        $user = $request->user();
+
+        DB::transaction(function () use ($request, $station, $user, $validated) {
+            if ($user && array_key_exists('email', $validated) && trim((string) $validated['email']) !== '') {
+                $user->updateLoginCredentials(
+                    (string) $validated['email'],
+                    $validated['password'] ?? null
+                );
+            } elseif ($user && !empty($validated['password'])) {
+                $user->updateLoginCredentials(
+                    $user->email,
+                    $validated['password']
+                );
+            }
+
+            $station->station_name = trim($validated['station_name']);
+            $station->station_code = strtoupper(trim($validated['station_code']));
+            $station->address = trim($validated['address']);
+            $station->contact_number = trim($validated['contact_number']);
+            $station->latitude = (float) $validated['latitude'];
+            $station->longitude = (float) $validated['longitude'];
+
+            if ($request->hasFile('logo')) {
+                $path = $request->file('logo')->store('stations/custom', 'public');
+                $station->logo_url = '/api/station-logos/' . basename($path);
+            } elseif (!empty($validated['logo_data'])) {
+                $logoPath = PoliceStation::saveBase64Logo($validated['logo_data'], $station->id);
+                if ($logoPath) {
+                    $station->logo_url = $logoPath;
+                }
+            }
+
+            $station->save();
+        });
+
+        if ($user) {
+            $user = $user->fresh('policeStation');
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Station profile updated successfully.',
+            'data' => [
+                'user' => new \App\Http\Resources\UserResource($user),
+                'station' => new PoliceStationResource($station->fresh()),
+            ],
+        ]);
+    }
+
+    /**
+     * Public station contact directory for Citizen Home Screen offline caching.
+     */
+    public function directory(Request $request)
+    {
+        $stations = PoliceStation::where('status', 'ACTIVE')
+            ->orderBy('station_code')
+            ->get()
+            ->map(fn ($s) => [
+                'id' => (string) $s->id,
+                'station_name' => $s->station_name,
+                'station_code' => $s->station_code,
+                'address' => $s->address,
+                'contact_number' => $s->contact_number,
+                'logo_url' => PoliceStation::resolveLogoUrl($s->logo_url, $request),
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $stations,
+        ]);
+    }
+
+    /**
+     * Serve uploaded custom station logo images cleanly across Vite proxy and LAN hosts.
+     */
+    public function getStationLogoFile(string $filename)
+    {
+        $safeName = basename($filename);
+        if ($safeName === '' || $safeName !== $filename || str_contains($safeName, '..')) {
+            abort(404);
+        }
+
+        $relativePath = "stations/custom/{$safeName}";
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+
+        if (!$disk->exists($relativePath)) {
+            abort(404);
+        }
+
+        return response()->file($disk->path($relativePath), [
+            'Cache-Control' => 'public, max-age=86400',
+            'Access-Control-Allow-Origin' => '*',
         ]);
     }
     /**
@@ -386,6 +522,123 @@ class StationController extends Controller
             'message' => 'Emergency report officially received and acknowledged.',
             'data' => new IncidentResource($incident),
         ]);
+    }
+
+    /**
+     * Record a manual Phone Call incident report received via cellular SIM call at a Police Station Desk.
+     */
+    public function storePhoneReport(Request $request)
+    {
+        $stationId = $this->resolveStationId($request);
+        if (!$stationId) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No assigned police station found for your account.',
+            ], 403);
+        }
+
+        $station = PoliceStation::find($stationId);
+        if (!$station) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Assigned police station record not found.',
+            ], 404);
+        }
+
+        $validated = $request->validate([
+            'caller_name'    => 'nullable|string|max:255',
+            'caller_phone'   => 'nullable|string|max:50',
+            'emergency_type' => 'required|string|in:CRIME_POLICE,MEDICAL,FIRE_RESCUE',
+            'barangay'       => 'nullable|string|max:150',
+            'landmark'       => 'nullable|string|max:350',
+            'latitude'       => 'required|numeric|between:-90,90',
+            'longitude'      => 'required|numeric|between:-180,180',
+            'description'    => 'required|string|max:2000',
+            'reported_at'    => 'nullable|date',
+            'patrol_id'      => 'nullable|integer|exists:patrol_officers,id',
+        ]);
+
+        $patrol = null;
+        if (!empty($validated['patrol_id'])) {
+            $patrol = PatrolOfficer::find($validated['patrol_id']);
+            if (!$patrol) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Selected patrol officer was not found.',
+                ], 404);
+            }
+            if ($request->user()->isStationUser() && (int) $patrol->police_station_id !== (int) $station->id) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Selected patrol officer belongs to another police station.',
+                ], 403);
+            }
+        }
+
+        $incident = DB::transaction(function () use ($request, $station, $patrol, $validated) {
+            $refNumber = Incident::generateReferenceNumber();
+            $reportedAt = !empty($validated['reported_at'])
+                ? \Illuminate\Support\Carbon::parse($validated['reported_at'])
+                : now();
+
+            $locationParts = array_filter([
+                trim((string) ($validated['barangay'] ?? '')),
+                trim((string) ($validated['landmark'] ?? '')),
+            ]);
+            $locationDetails = implode(' — ', $locationParts) ?: null;
+
+            $incident = Incident::create([
+                'reference_number' => $refNumber,
+                'citizen_id' => null,
+                'caller_name' => !empty(trim((string) ($validated['caller_name'] ?? '')))
+                    ? trim((string) $validated['caller_name'])
+                    : null,
+                'caller_phone' => !empty(trim((string) ($validated['caller_phone'] ?? '')))
+                    ? trim((string) $validated['caller_phone'])
+                    : null,
+                'emergency_type' => $validated['emergency_type'],
+                'call_method' => Incident::CALL_METHOD_PHONE,
+                'description' => trim($validated['description']),
+                'latitude' => (float) $validated['latitude'],
+                'longitude' => (float) $validated['longitude'],
+                'location_details' => $locationDetails,
+                'reported_at' => $reportedAt,
+                'accepted_at' => now(),
+                'assigned_station_id' => $station->id,
+                'assigned_patrol_id' => $patrol?->id,
+                'responder_type' => $patrol ? 'PATROL' : 'STATION',
+                'status' => Incident::STATUS_NOTIFIED,
+            ]);
+
+            if ($patrol) {
+                $patrol->availability_status = PatrolOfficer::STATUS_RESPONDING;
+                $patrol->save();
+            }
+
+            $remarks = "Phone Call emergency report logged at {$station->station_code} Station Desk.";
+            if ($patrol) {
+                $remarks .= " Dispatched Patrol Unit: {$patrol->badge_number} ({$patrol->patrol_unit_name}).";
+            }
+
+            IncidentStatusHistory::create([
+                'incident_id' => $incident->id,
+                'changed_by_user_id' => $request->user()->id,
+                'old_status' => null,
+                'new_status' => $incident->status,
+                'remarks' => $remarks,
+                'created_at' => now(),
+            ]);
+
+            return $incident;
+        });
+
+        $incident->load(['citizen', 'assignedPatrol.user', 'assignedStation', 'statusHistory']);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Phone Call report {$incident->reference_number} recorded successfully.",
+            'data' => new IncidentResource($incident),
+        ], 201);
     }
 }
 

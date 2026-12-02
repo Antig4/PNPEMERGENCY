@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { Incident, PatrolOfficer, PoliceStation } from '../types';
 import { ShieldAlert, Car, Building2, Layers, Flame, Eye, EyeOff, Activity, Filter, Info } from 'lucide-react';
 import { getStationLogo } from '../utils/stationLogo';
 import { getIncidentBarangay } from '../utils/barangay';
+import { BUTUAN_CITY_BOUNDARY } from '../utils/butuanBoundary';
 
 interface LiveGISMapProps {
   incidents: Incident[];
@@ -14,6 +15,7 @@ interface LiveGISMapProps {
   onSelectIncident?: (incident: Incident) => void;
   onSelectStation?: (station: PoliceStation) => void;
   enableHeatmap?: boolean;
+  currentStationId?: string;
 }
 
 export interface HeatmapZone {
@@ -98,10 +100,15 @@ const createMarkerIcon = (
   color: string,
   label: string,
   iconType: 'incident' | 'patrol' | 'station',
-  logoUrl?: string
+  logoUrl?: string,
+  isCurrentStation?: boolean
 ) => {
   // Use official station insignia badge if available
   if (iconType === 'station' && logoUrl) {
+    const ringColor = isCurrentStation ? '#10B981' : '#3B82F6';
+    const glow = isCurrentStation
+      ? '0 0 0 3px rgba(16,185,129,0.28), 0 4px 14px rgba(0,0,0,0.65)'
+      : '0 4px 14px rgba(0,0,0,0.65)';
     return L.divIcon({
       className: 'custom-leaflet-marker station-marker',
       html: `
@@ -110,8 +117,8 @@ const createMarkerIcon = (
           width: 44px;
           height: 44px;
           border-radius: 50%;
-          border: 2.5px solid #3B82F6;
-          box-shadow: 0 4px 14px rgba(0,0,0,0.65);
+          border: 2.5px solid ${ringColor};
+          box-shadow: ${glow};
           display: flex;
           align-items: center;
           justify-content: center;
@@ -180,6 +187,7 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
   onSelectIncident,
   onSelectStation,
   enableHeatmap = false,
+  currentStationId,
 }) => {
   // Center of Butuan City (Default project target GIS area)
   const defaultCenter: [number, number] = [8.9475, 125.5406];
@@ -229,7 +237,7 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
     <div className="w-full h-full relative z-0 overflow-hidden rounded-2xl border border-slate-800 shadow-2xl">
       <MapContainer
         center={defaultCenter}
-        zoom={13}
+        zoom={12}
         scrollWheelZoom={true}
         className="w-full h-full"
       >
@@ -242,6 +250,32 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
         {selectedIncident && (
           <RecenterMap lat={selectedIncident.latitude} lng={selectedIncident.longitude} />
         )}
+
+        {/* Jurisdictional Perimeter: Thick Red Barrier Around Butuan City */}
+        <Polyline
+          positions={BUTUAN_CITY_BOUNDARY}
+          pathOptions={{
+            color: '#7F1D1D',
+            weight: 12,
+            opacity: 0.35,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }}
+          interactive={false}
+        />
+        <Polygon
+          positions={BUTUAN_CITY_BOUNDARY}
+          pathOptions={{
+            color: '#EF4444',
+            weight: 6,
+            opacity: 0.95,
+            lineCap: 'round',
+            lineJoin: 'round',
+            fillColor: '#EF4444',
+            fillOpacity: 0.04,
+          }}
+          interactive={false}
+        />
 
         {/* 0. GIS Incident Heatmap Density Layers (Only if enableHeatmap is true) */}
         {enableHeatmap &&
@@ -291,12 +325,13 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
 
         {/* 1. Police Station Markers with Official Insignias */}
         {stations.map((station) => {
-          const logo = getStationLogo(station.stationCode, station.stationName);
+          const logo = getStationLogo(station.stationCode, station.stationName, station.logoUrl);
+          const isOwnStation = Boolean(currentStationId && String(station.id) === String(currentStationId));
           return (
             <Marker
               key={`station-${station.id}`}
               position={[station.latitude, station.longitude]}
-              icon={createMarkerIcon('#2563EB', station.stationCode, 'station', logo)}
+              icon={createMarkerIcon('#2563EB', station.stationCode, 'station', logo, isOwnStation)}
               eventHandlers={{
                 click: () => onSelectStation && onSelectStation(station),
               }}
@@ -308,8 +343,13 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
                       <img src={logo} alt={station.stationName} className="w-full h-full object-contain drop-shadow" />
                     </div>
                     <div className="overflow-hidden">
-                      <div className="flex items-center gap-1 text-blue-400 font-bold text-[10px] uppercase tracking-wider">
+                      <div className="flex items-center gap-1.5 text-blue-400 font-bold text-[10px] uppercase tracking-wider">
                         <Building2 className="w-3.5 h-3.5" /> Police Station Desk
+                        {isOwnStation && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[9px]">
+                            YOUR STATION
+                          </span>
+                        )}
                       </div>
                       <h4 className="text-sm font-black text-white leading-tight truncate">{station.stationName}</h4>
                       <p className="text-[11px] text-slate-400 font-mono">{station.stationCode}</p>
@@ -553,6 +593,14 @@ export const LiveGISMap: React.FC<LiveGISMapProps> = ({
           </div>
         </div>
       )}
+
+      {/* Butuan City Jurisdictional Boundary Legend Badge */}
+      <div className="pointer-events-none absolute bottom-4 left-4 z-[1000] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 backdrop-blur-md border border-red-500/40 shadow-lg">
+        <span className="w-5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)]" />
+        <span className="text-[11px] font-black text-red-200 tracking-wide uppercase">
+          Butuan City Jurisdiction Barrier
+        </span>
+      </div>
     </div>
   );
 };

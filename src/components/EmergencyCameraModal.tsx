@@ -204,7 +204,7 @@ export const EmergencyCameraModal: React.FC<EmergencyCameraModalProps> = ({
 
     if (Platform.OS !== 'web' && cameraRef.current) {
       try {
-        const photo = await cameraRef.current.takePictureAsync({ quality: 0.85 });
+        const photo = await cameraRef.current.takePictureAsync({ quality: 0.7 });
         photoUri = photo?.uri ?? '';
       } catch (e) {
         console.warn('takePictureAsync error:', e);

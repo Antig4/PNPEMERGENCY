@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
@@ -159,7 +159,7 @@ export const StationDashboard: React.FC = () => {
         <div className="flex items-center gap-3 p-4 rounded-2xl bg-indigo-600/10 border border-indigo-500/20">
           <div className="w-12 h-12 rounded-2xl bg-slate-800/80 border border-indigo-500/30 p-1 flex items-center justify-center shrink-0 shadow-md">
             <img
-              src={getStationLogo(user?.station?.station_code, stationName)}
+              src={getStationLogo(user?.station?.station_code, stationName, user?.station?.logo_url)}
               alt={stationName}
               className="w-full h-full object-contain drop-shadow"
             />

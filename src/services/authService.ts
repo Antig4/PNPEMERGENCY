@@ -1,10 +1,23 @@
-import { User, LoginDTO, RegisterDTO, AuthResponse } from '../types/auth';
+import { User, LoginDTO, RegisterDTO, UpdateCitizenProfileDTO, AuthResponse } from '../types/auth';
 import { PatrolOfficer } from '../types/patrol';
 import { storage } from '../utils/storage';
 import { api } from './api';
 
 const TOKEN_KEY = 'auth_token';
 const USER_KEY = 'auth_user';
+
+function mapApiUser(u: any): User {
+  const fullName = u?.full_name || 'Citizen User';
+  return {
+    id: String(u?.id || ''),
+    fullName,
+    firstName: fullName.split(' ')[0] || fullName,
+    mobileNumber: u?.mobile_number || '',
+    email: u?.email || '',
+    role: u?.role || 'CITIZEN',
+    createdAt: u?.created_at || new Date().toISOString(),
+  };
+}
 
 export const authService = {
   /**
@@ -52,15 +65,7 @@ export const authService = {
       }
 
       const { token, user: u } = res.data;
-      const user: User = {
-        id: String(u.id),
-        fullName: u.full_name,
-        firstName: u.full_name.split(' ')[0],
-        mobileNumber: u.mobile_number,
-        email: u.email,
-        role: u.role || 'CITIZEN',
-        createdAt: u.created_at || new Date().toISOString(),
-      };
+      const user = mapApiUser(u);
 
       await this.saveSession(token, user);
       return { token, user };
@@ -95,15 +100,7 @@ export const authService = {
       }
 
       const { token, user: u, patrol_officer } = res.data;
-      const user: User = {
-        id: String(u.id),
-        fullName: u.full_name,
-        firstName: u.full_name?.split(' ')[0] || u.full_name || 'User',
-        mobileNumber: u.mobile_number || '',
-        email: u.email,
-        role: u.role || 'CITIZEN',
-        createdAt: u.created_at || new Date().toISOString(),
-      };
+      const user = mapApiUser(u);
 
       // Store unified auth token under both keys so API calls work for both roles
       await this.saveSession(token, user);
@@ -138,6 +135,30 @@ export const authService = {
   async saveSession(token: string, user: User): Promise<void> {
     await storage.setItem(TOKEN_KEY, token);
     await storage.setItem(USER_KEY, JSON.stringify(user));
+  },
+
+  async updateCitizenProfile(data: UpdateCitizenProfileDTO): Promise<User> {
+    const cleanPhone = data.mobileNumber.replace(/[\s-]+/g, '');
+    const res = await api.request<{
+      success: boolean;
+      data: any;
+    }>('/citizen/profile', {
+      method: 'PUT',
+      body: JSON.stringify({
+        full_name: data.fullName.trim(),
+        email: data.email.trim(),
+        mobile_number: cleanPhone,
+        ...(data.password && data.password.trim() ? { password: data.password.trim() } : {}),
+      }),
+    });
+
+    if (!res.success || !res.data) {
+      throw new Error('Failed to update profile.');
+    }
+
+    const updatedUser = mapApiUser(res.data);
+    await storage.setItem(USER_KEY, JSON.stringify(updatedUser));
+    return updatedUser;
   },
 
   async logout(): Promise<void> {

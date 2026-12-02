@@ -6,19 +6,24 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Incident extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'reference_number',
         'citizen_id',
+        'caller_name',
+        'caller_phone',
         'emergency_type',
+        'call_method',
         'description',
         'latitude',
         'longitude',
         'location_accuracy',
+        'location_details',
         'reported_at',
         'status',
         'assigned_patrol_id',
@@ -49,6 +54,10 @@ class Incident extends Model
         'resolved_at' => 'datetime',
         'flagged_for_review' => 'boolean',
     ];
+
+    // Call / Report Method constants
+    const CALL_METHOD_VOICE = 'VOICE_CALL';
+    const CALL_METHOD_PHONE = 'PHONE_CALL';
 
     // Status constants
     const STATUS_NEW = 'NEW';
@@ -127,7 +136,7 @@ class Incident extends Model
      */
     public static function generateReferenceNumber(): string
     {
-        $latest = self::max('id') ?? 0;
+        $latest = self::withTrashed()->max('id') ?? 0;
         return 'INC-' . str_pad($latest + 1, 6, '0', STR_PAD_LEFT);
     }
 

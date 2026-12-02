@@ -98,7 +98,8 @@ export const ResponderCallModal: React.FC<ResponderCallModalProps> = ({
         incident.citizenMobile || rawNumber,
         type === 'STATION' ? 'STATION' : 'PATROL',
         'CITIZEN',
-        incident.id
+        incident.id,
+        type === 'PATROL' ? incident.assignedPatrolId : undefined
       );
     } catch (_) {}
   };

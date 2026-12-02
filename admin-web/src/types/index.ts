@@ -8,6 +8,7 @@ export interface StationInfo {
   name?: string;
   address?: string;
   contact_number?: string;
+  logo_url?: string | null;
   latitude?: number;
   longitude?: number;
 }
@@ -49,6 +50,7 @@ export type IncidentStatus =
   | 'UNVERIFIED';
 
 export type EmergencyType = 'CRIME_POLICE' | 'MEDICAL' | 'FIRE_RESCUE';
+export type CallMethod = 'VOICE_CALL' | 'PHONE_CALL';
 
 export interface IncidentStatusHistory {
   id: string;
@@ -65,8 +67,13 @@ export interface Incident {
   citizenId: string;
   citizenName?: string;
   citizenMobile?: string;
+  callerName?: string;
+  callerPhone?: string;
+  callMethod?: CallMethod;
   emergencyType: EmergencyType;
   description?: string;
+  locationDetails?: string;
+  barangay?: string;
   photoUrl?: string;
   videoUrl?: string;
   responderType?: 'PATROL' | 'STATION';
@@ -89,6 +96,7 @@ export interface Incident {
   flaggedForReview?: boolean;
   reviewNote?: string;
   cancellationReason?: string;
+  archivedAt?: string;
   resolutionSummary?: string;
   resolutionOutcome?: string;
   statusHistory?: IncidentStatusHistory[];
@@ -118,6 +126,7 @@ export interface PoliceStation {
   stationCode: string;
   address: string;
   contactNumber: string;
+  logoUrl?: string | null;
   latitude: number;
   longitude: number;
   totalPatrols: number;
@@ -140,4 +149,15 @@ export interface IncidentFilters {
   stationId?: string;
   dateRange?: string;
   flaggedOnly?: boolean;
+}
+
+export interface CommandCenterProfile {
+  id: string;
+  name: string;
+  code: string;
+  address: string;
+  contactNumber: string;
+  email: string;
+  logoUrl?: string | null;
+  updatedAt?: string;
 }

@@ -2,10 +2,15 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { stationService } from '../services/stationService';
+import { useAuth } from '../context/AuthContext';
 import { Incident, PatrolOfficer } from '../types';
-import { ShieldAlert, RefreshCw, ChevronLeft, Clock, MapPin, User, Car, CheckCircle2, Shield, Building2, AlertTriangle, Send, Siren } from 'lucide-react';
+import { ShieldAlert, RefreshCw, ChevronLeft, Clock, MapPin, User, Car, CheckCircle2, Shield, Building2, AlertTriangle, Send, Siren, PhoneCall } from 'lucide-react';
 import { NotificationToast } from '../components/NotificationToast';
 import { alertAudioService } from '../services/alertAudioService';
+import { SafeEvidenceImage, SafeEvidenceVideo } from '../components/SafeEvidenceMedia';
+import { isViewableWebEvidenceUrl } from '../utils/evidence';
+import { CallMethodBadge } from '../components/CallMethodBadge';
+import { RecordPhoneReportModal } from '../components/RecordPhoneReportModal';
 
 const EMERGENCY_LABELS: Record<string, string> = {
   CRIME_POLICE: 'Crime / Police',
@@ -200,13 +205,22 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
       <div className="max-w-2xl space-y-5">
         {/* Reference & Status */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xl font-black text-white font-mono">{incident.referenceNumber}</h2>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-xl font-black text-white font-mono">{incident.referenceNumber}</h2>
+              <CallMethodBadge method={incident.callMethod} />
+            </div>
             <span className={`text-xs font-bold px-3 py-1.5 rounded-full border ${statusCfg.color}`}>
               {incident.status}
             </span>
           </div>
           <p className="text-sm font-bold text-slate-300 mb-2">{EMERGENCY_LABELS[incident.emergencyType] || incident.emergencyType}</p>
+          {incident.locationDetails && (
+            <p className="text-xs text-slate-400 flex items-center gap-1.5 mt-1">
+              <MapPin className="w-3.5 h-3.5 text-red-400 shrink-0" />
+              <span>{incident.locationDetails}</span>
+            </p>
+          )}
 
           {/* Responder Type Badge */}
           <div className="flex items-center gap-2 mt-2">
@@ -288,7 +302,12 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
                     className="group cursor-pointer bg-slate-900 border border-slate-700 hover:border-emerald-500/50 rounded-xl p-3 space-y-2 transition-all"
                   >
                     <div className="relative aspect-video bg-slate-950 rounded-lg overflow-hidden flex items-center justify-center">
-                      <img src={incident.photoUrl} alt="Evidence photo" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                      <SafeEvidenceImage
+                        compact
+                        src={incident.photoUrl}
+                        alt="Evidence photo"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
                       <span className="absolute top-2 left-2 bg-slate-950/80 text-emerald-400 font-extrabold text-[9px] px-2 py-0.5 rounded border border-emerald-500/30">
                         PHOTO
                       </span>
@@ -307,12 +326,14 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
                     className="group cursor-pointer bg-slate-900 border border-slate-700 hover:border-purple-500/50 rounded-xl p-3 space-y-2 transition-all"
                   >
                     <div className="relative aspect-video bg-slate-950 rounded-lg overflow-hidden flex items-center justify-center">
-                      <video src={incident.videoUrl} className="w-full h-full object-cover" />
-                      <div className="absolute inset-0 bg-slate-950/40 flex items-center justify-center group-hover:bg-slate-950/20 transition-colors">
-                        <div className="w-8 h-8 rounded-full bg-purple-600/90 text-white flex items-center justify-center font-bold text-xs">
-                          ▶
+                      <SafeEvidenceVideo compact src={incident.videoUrl} className="w-full h-full object-cover" />
+                      {isViewableWebEvidenceUrl(incident.videoUrl) && (
+                        <div className="absolute inset-0 bg-slate-950/40 flex items-center justify-center group-hover:bg-slate-950/20 transition-colors">
+                          <div className="w-8 h-8 rounded-full bg-purple-600/90 text-white flex items-center justify-center font-bold text-xs">
+                            ▶
+                          </div>
                         </div>
-                      </div>
+                      )}
                       <span className="absolute top-2 left-2 bg-slate-950/80 text-purple-400 font-extrabold text-[9px] px-2 py-0.5 rounded border border-purple-500/30">
                         VIDEO
                       </span>
@@ -351,9 +372,9 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
 
                 <div className="p-4 flex-1 flex items-center justify-center bg-black overflow-hidden min-h-[300px]">
                   {previewMedia.type === 'photo' ? (
-                    <img src={previewMedia.url} alt="Evidence" className="max-h-[65vh] w-auto object-contain rounded-lg" />
+                    <SafeEvidenceImage src={previewMedia.url} alt="Evidence" className="max-h-[65vh] w-auto object-contain rounded-lg" />
                   ) : (
-                    <video src={previewMedia.url} controls autoPlay className="max-h-[65vh] w-full rounded-lg" />
+                    <SafeEvidenceVideo src={previewMedia.url} controls autoPlay className="max-h-[65vh] w-full rounded-lg" />
                   )}
                 </div>
 
@@ -524,12 +545,15 @@ const IncidentDetailPanel: React.FC<{ incidentId: string; onBack: () => void }> 
 
 export const StationIncidents: React.FC = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { id: selectedId } = useParams<{ id: string }>();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [filter, setFilter] = useState('ALL');
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  const [showPhoneReportModal, setShowPhoneReportModal] = useState(false);
+  const [listToast, setListToast] = useState<{ id: string; type: 'SUCCESS' | 'INFO' | 'WARNING' | 'ERROR'; title: string; message: string } | null>(null);
 
   const fetchIncidents = useCallback(async (showRefreshing = false) => {
     if (showRefreshing) setIsRefreshing(true);
@@ -564,6 +588,7 @@ export const StationIncidents: React.FC = () => {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-slate-950">
+      <NotificationToast toast={listToast} onClose={() => setListToast(null)} />
       <Header
         title="Station Incidents"
         subtitle="Your station incidents only"
@@ -572,21 +597,32 @@ export const StationIncidents: React.FC = () => {
         lastUpdated={lastUpdated}
       />
       <div className="flex-1 overflow-hidden flex flex-col">
-        {/* Filter Tabs */}
-        <div className="px-6 py-3 border-b border-slate-800 flex gap-2 overflow-x-auto">
-          {FILTER_OPTIONS.map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all ${
-                filter === f
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700'
-              }`}
-            >
-              {f}
-            </button>
-          ))}
+        {/* Filter Tabs & + Record Phone Report Action */}
+        <div className="px-6 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 overflow-x-auto">
+            {FILTER_OPTIONS.map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-all ${
+                  filter === f
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowPhoneReportModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-black border border-emerald-500/40 shadow-lg shadow-emerald-600/20 transition-all whitespace-nowrap shrink-0 ml-auto"
+          >
+            <PhoneCall className="w-3.5 h-3.5 shrink-0" />
+            <span>+ Record Phone Report</span>
+          </button>
         </div>
 
         {/* Incidents Table */}
@@ -606,6 +642,7 @@ export const StationIncidents: React.FC = () => {
                 <thead className="bg-slate-800/60">
                   <tr>
                     <th className="text-left px-5 py-3.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Reference</th>
+                    <th className="text-left px-5 py-3.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Call Method</th>
                     <th className="text-left px-5 py-3.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Emergency Type</th>
                     <th className="text-left px-5 py-3.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider hidden md:table-cell">Patrol</th>
                     <th className="text-left px-5 py-3.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Status</th>
@@ -619,6 +656,9 @@ export const StationIncidents: React.FC = () => {
                     return (
                       <tr key={inc.id} className="hover:bg-slate-800/40 transition-colors">
                         <td className="px-5 py-4 font-mono font-bold text-white text-xs">{inc.referenceNumber}</td>
+                        <td className="px-5 py-4">
+                          <CallMethodBadge method={inc.callMethod} />
+                        </td>
                         <td className="px-5 py-4 text-slate-300 text-xs font-semibold">
                           {EMERGENCY_LABELS[inc.emergencyType] || inc.emergencyType}
                         </td>
@@ -653,6 +693,21 @@ export const StationIncidents: React.FC = () => {
           )}
         </div>
       </div>
+
+      <RecordPhoneReportModal
+        isOpen={showPhoneReportModal}
+        station={user?.station}
+        onClose={() => setShowPhoneReportModal(false)}
+        onCreated={(created) => {
+          setIncidents((prev) => [created, ...prev]);
+          setListToast({
+            id: String(Date.now()),
+            type: 'SUCCESS',
+            title: 'Phone Report Logged',
+            message: `Incident ${created.referenceNumber} recorded under Phone Call.`,
+          });
+        }}
+      />
     </div>
   );
 };

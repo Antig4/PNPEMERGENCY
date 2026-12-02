@@ -1,19 +1,25 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Header } from '../components/Header';
 import { incidentService } from '../services/incidentService';
 import { patrolService } from '../services/patrolService';
 import { stationService } from '../services/stationService';
 import { Incident, IncidentFilters, PatrolOfficer, PoliceStation } from '../types';
 import { IncidentDetailModal } from '../components/IncidentDetailModal';
-import { ShieldAlert, Filter, Eye, Search, Trash2 } from 'lucide-react';
+import { ArchiveConfirmModal } from '../components/ArchiveConfirmModal';
+import { CallMethodBadge } from '../components/CallMethodBadge';
+import { ShieldAlert, Filter, Eye, Search, Archive, ArrowRight, CheckCircle2, X } from 'lucide-react';
 
 export const Incidents: React.FC = () => {
+  const navigate = useNavigate();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [patrols, setPatrols] = useState<PatrolOfficer[]>([]);
   const [stations, setStations] = useState<PoliceStation[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [archivingId, setArchivingId] = useState<string | null>(null);
+  const [confirmArchiveIncident, setConfirmArchiveIncident] = useState<Incident | null>(null);
+  const [archivedBanner, setArchivedBanner] = useState<string>('');
 
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
@@ -49,16 +55,23 @@ export const Incidents: React.FC = () => {
     }
   };
 
-  const handleDeleteIncident = async (id: string) => {
-    if (!window.confirm('Permanently delete this incident record? This action CANNOT be undone.')) return;
-    setDeletingId(id);
+  const handleArchiveIncident = (inc: Incident) => {
+    setConfirmArchiveIncident(inc);
+  };
+
+  const handleConfirmArchive = async () => {
+    if (!confirmArchiveIncident) return;
+    const target = confirmArchiveIncident;
+    setArchivingId(target.id);
     try {
-      await incidentService.deleteIncident(id);
+      await incidentService.archiveIncident(target.id);
+      setConfirmArchiveIncident(null);
+      setArchivedBanner(`Incident ${target.referenceNumber} has been moved to Settings > Archive.`);
       await loadData();
     } catch (err: any) {
-      alert(err?.response?.data?.message || err?.message || 'Failed to delete incident.');
+      alert(err?.response?.data?.message || err?.message || 'Failed to archive incident.');
     } finally {
-      setDeletingId(null);
+      setArchivingId(null);
     }
   };
 
@@ -95,6 +108,31 @@ export const Incidents: React.FC = () => {
       />
 
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        {archivedBanner && (
+          <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-amber-200 font-bold">
+              <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{archivedBanner}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => navigate('/admin/settings?tab=archive')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black transition-colors"
+              >
+                <span>Open Settings Archive</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setArchivedBanner('')}
+                className="p-1 text-amber-300 hover:text-white"
+                aria-label="Dismiss"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Filter Controls Bar */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center gap-4 shadow-xl">
           <div className="flex items-center gap-2 text-slate-400 font-bold text-xs uppercase tracking-wider">
@@ -168,6 +206,7 @@ export const Incidents: React.FC = () => {
               <thead>
                 <tr className="bg-slate-800/60 border-b border-slate-800 text-slate-400 uppercase tracking-wider font-extrabold text-[11px]">
                   <th className="py-3.5 px-4">Reference</th>
+                  <th className="py-3.5 px-4">Report Method</th>
                   <th className="py-3.5 px-4">Emergency Type</th>
                   <th className="py-3.5 px-4">Informant</th>
                   <th className="py-3.5 px-4">Station</th>
@@ -180,13 +219,13 @@ export const Incidents: React.FC = () => {
               <tbody className="divide-y divide-slate-800 text-slate-200 font-medium">
                 {filteredIncidents.length > 0 ? (
                   filteredIncidents.map((inc) => {
-                    const isDeletable = inc.status === 'RESOLVED' || inc.status === 'CANCELLED';
-                    const isDeleting = deletingId === inc.id;
+                    const isArchivable = inc.status === 'RESOLVED' || inc.status === 'CANCELLED';
+                    const isArchiving = archivingId === inc.id;
                     return (
                       <tr key={inc.id} className="hover:bg-slate-800/40 transition-colors">
                         <td className="py-3.5 px-4 font-black text-white font-mono">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <ShieldAlert className={`w-4 h-4 flex-shrink-0 ${isDeletable ? 'text-slate-500' : 'text-red-400'}`} />
+                            <ShieldAlert className={`w-4 h-4 flex-shrink-0 ${isArchivable ? 'text-slate-500' : 'text-red-400'}`} />
                             {inc.referenceNumber}
                             {inc.responderType === 'STATION' && (
                               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400">
@@ -200,8 +239,16 @@ export const Incidents: React.FC = () => {
                             )}
                           </div>
                         </td>
+                        <td className="py-3.5 px-4">
+                          <CallMethodBadge method={inc.callMethod} />
+                        </td>
                         <td className="py-3.5 px-4 font-bold">{inc.emergencyType}</td>
-                        <td className="py-3.5 px-4">{inc.citizenName}</td>
+                        <td className="py-3.5 px-4">
+                          <div>{inc.citizenName}</div>
+                          {inc.citizenMobile && inc.citizenMobile !== 'N/A' && (
+                            <div className="text-[10px] text-slate-400 font-mono">{inc.citizenMobile}</div>
+                          )}
+                        </td>
                         <td className="py-3.5 px-4 text-slate-300">{inc.assignedStationName || 'Station Desk'}</td>
                         <td className="py-3.5 px-4 text-blue-400 font-bold">
                           {inc.assignedPatrolName || (inc.responderType === 'STATION' ? (
@@ -225,17 +272,15 @@ export const Incidents: React.FC = () => {
                               <Eye className="w-3.5 h-3.5" />
                               VIEW
                             </button>
-                            {isDeletable && (
+                            {isArchivable && (
                               <button
-                                onClick={() => handleDeleteIncident(inc.id)}
-                                disabled={isDeleting}
-                                title="Permanently delete incident record"
-                                className="px-3 py-1.5 rounded-lg bg-rose-600/10 hover:bg-rose-600/25 text-rose-400 border border-rose-500/30 font-bold text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                                onClick={() => handleArchiveIncident(inc)}
+                                disabled={isArchiving}
+                                title="Move incident record to Settings > Archive"
+                                className="px-3 py-1.5 rounded-lg bg-amber-600/15 hover:bg-amber-600/30 text-amber-400 border border-amber-500/30 font-bold text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
                               >
-                                {isDeleting
-                                  ? <span className="animate-pulse w-3.5 h-3.5">⏳</span>
-                                  : <Trash2 className="w-3.5 h-3.5" />}
-                                {isDeleting ? 'DELETING' : 'DELETE'}
+                                <Archive className={`w-3.5 h-3.5 ${isArchiving ? 'animate-pulse' : ''}`} />
+                                {isArchiving ? 'ARCHIVING' : 'ARCHIVE'}
                               </button>
                             )}
                           </div>
@@ -245,7 +290,7 @@ export const Incidents: React.FC = () => {
                   })
                 ) : (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-500 italic">
+                    <td colSpan={9} className="py-8 text-center text-slate-500 italic">
                       No matching emergency incidents found.
                     </td>
                   </tr>
@@ -267,7 +312,19 @@ export const Incidents: React.FC = () => {
         onCancel={async (id, reason) => { await incidentService.cancelIncident(id, reason); }}
         onReassign={async (id, patrolId, reason) => { await incidentService.reassignIncident(id, patrolId, reason); }}
         onRequestAssistance={async (id, stationId, notes) => { await incidentService.requestAssistance(id, stationId, notes); }}
-        onDelete={async (id) => { await incidentService.deleteIncident(id); }}
+        onDelete={async (id) => {
+          const targetRef = selectedIncident?.referenceNumber || id;
+          await incidentService.archiveIncident(id);
+          setArchivedBanner(`Incident ${targetRef} has been moved to Settings > Archive.`);
+        }}
+      />
+
+      <ArchiveConfirmModal
+        isOpen={!!confirmArchiveIncident}
+        referenceNumber={confirmArchiveIncident?.referenceNumber}
+        isProcessing={!!confirmArchiveIncident && archivingId === confirmArchiveIncident.id}
+        onCancel={() => setConfirmArchiveIncident(null)}
+        onConfirm={handleConfirmArchive}
       />
     </div>
   );

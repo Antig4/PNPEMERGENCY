@@ -104,16 +104,17 @@ export const api = {
    * Generic typed HTTP request.
    * Throws ApiError on non-2xx responses or network failures.
    */
-  async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  async request<T>(endpoint: string, options: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`;
-    const headers = await this.getHeaders(options.headers as Record<string, string>, endpoint);
+    const { timeoutMs = 15000, ...fetchOptions } = options;
+    const headers = await this.getHeaders(fetchOptions.headers as Record<string, string>, endpoint);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetch(url, {
-        ...options,
+        ...fetchOptions,
         signal: controller.signal,
         headers,
       });

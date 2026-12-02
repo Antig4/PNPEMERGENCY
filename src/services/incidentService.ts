@@ -1,5 +1,11 @@
 import { Incident, CreateIncidentDTO, EmergencyCategory } from '../types/incident';
 import { api } from './api';
+import {
+  buildIncidentAttachments,
+  prepareMediaPayloadForUpload,
+  resolveMobileEvidenceUrl,
+} from '../utils/evidence';
+import { resolveIncidentCallerInfo } from '../utils/callerInfo';
 
 const emergencyTypeToBackend: Record<string, string> = {
   'Crime / Police Emergency': 'CRIME_POLICE',
@@ -26,17 +32,22 @@ export const incidentService = {
   async createIncident(dto: CreateIncidentDTO): Promise<Incident> {
     try {
       const backendType = emergencyTypeToBackend[dto.emergencyType] || 'CRIME_POLICE';
+      const [photoPayload, videoPayload] = await Promise.all([
+        prepareMediaPayloadForUpload(dto.photoUrl, 'image'),
+        prepareMediaPayloadForUpload(dto.videoUrl, 'video'),
+      ]);
 
       const res = await api.request<{ success: boolean; data: any; dispatch_result?: any }>('/incidents', {
         method: 'POST',
+        timeoutMs: 45000,
         body: JSON.stringify({
           emergency_type: backendType,
           latitude: dto.location.latitude,
           longitude: dto.location.longitude,
           location_accuracy: dto.location.accuracy || 10,
           description: dto.description || '',
-          photo_url: dto.photoUrl || null,
-          video_url: dto.videoUrl || null,
+          photo_url: photoPayload,
+          video_url: videoPayload,
         }),
       });
 
@@ -190,18 +201,24 @@ export const incidentService = {
       : undefined;
 
     const frontendCategory = emergencyTypeToFrontend[data.emergency_type] || data.emergency_type || 'Crime / Police Emergency';
+    const caller = resolveIncidentCallerInfo(data);
 
     return {
       id: String(data.id || data.reference_number),
       referenceNumber: data.reference_number || data.referenceNumber,
       emergencyType: frontendCategory as EmergencyCategory,
+      callMethod: caller.callMethod,
+      callerName: caller.callerName,
+      callerPhone: caller.callerPhone,
+      locationDetails: data.location_details || undefined,
+      barangay: data.barangay || undefined,
       status: data.status || 'NEW',
       latitude: Number(data.latitude),
       longitude: Number(data.longitude),
       accuracy: data.location_accuracy ? Number(data.location_accuracy) : 10,
       description: data.description || '',
-      photoUrl: data.photo_url || data.photoUrl || undefined,
-      videoUrl: data.video_url || data.videoUrl || undefined,
+      photoUrl: resolveMobileEvidenceUrl(data.photo_url || data.photoUrl),
+      videoUrl: resolveMobileEvidenceUrl(data.video_url || data.videoUrl),
       responderType: data.responder_type || (patrolId ? 'PATROL' : 'STATION'),
       responderName: data.responder_name || (data.responder_type === 'PATROL' ? patrolName : stationName),
       responderContactNumber: data.responder_contact_number || (data.responder_type === 'PATROL' ? patrolMobile : stationPhone),
@@ -213,8 +230,9 @@ export const incidentService = {
       assignedStationName: stationName,
       declineReason: data.decline_reason || data.declineReason || undefined,
       citizenId: String(citizen.id || data.citizen_id || ''),
-      citizenName: citizen.full_name || citizen.name || data.citizen_name || 'Citizen Informant',
-      contactNumber: citizen.mobile_number || data.citizen_mobile || '',
+      citizenName: caller.citizenName,
+      contactNumber: caller.contactNumber,
+      citizenMobile: caller.contactNumber,
       timestamp: data.reported_at || data.created_at || new Date().toISOString(),
       responderId: patrolId,
       responder,
@@ -226,7 +244,11 @@ export const incidentService = {
             note: h.remarks || h.note,
           }))
         : [],
-      attachments: [],
+      attachments: buildIncidentAttachments(
+        resolveMobileEvidenceUrl(data.photo_url || data.photoUrl),
+        resolveMobileEvidenceUrl(data.video_url || data.videoUrl),
+        data.reported_at || data.created_at || new Date().toISOString()
+      ),
     } as Incident;
   }
 };

@@ -10,6 +10,7 @@ import {
   Search,
   Calendar,
   Building2,
+  PhoneCall,
   Radio,
   CheckCircle2,
   AlertTriangle,
@@ -25,6 +26,7 @@ import { reportService, ReportAnalyticsData, ReportIncidentItem } from '../servi
 import { stationService } from '../services/stationService';
 import { PoliceStation } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { CallMethodBadge } from '../components/CallMethodBadge';
 
 export const Reports: React.FC = () => {
   const { user, isStationUser } = useAuth();
@@ -44,6 +46,7 @@ export const Reports: React.FC = () => {
       : 'ALL'
   );
   const [emergencyType, setEmergencyType] = useState<string>('ALL');
+  const [callMethod, setCallMethod] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
@@ -73,6 +76,7 @@ export const Reports: React.FC = () => {
         date_range: dateRange,
         station_id: stationId,
         emergency_type: emergencyType,
+        call_method: callMethod,
       });
       setData(res);
     } catch (err: any) {
@@ -82,7 +86,7 @@ export const Reports: React.FC = () => {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [dateRange, stationId, emergencyType]);
+  }, [dateRange, stationId, emergencyType, callMethod]);
 
   useEffect(() => {
     fetchReportData();
@@ -143,7 +147,7 @@ export const Reports: React.FC = () => {
 
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
         {/* TOP FILTER & EXPORT TOOLBAR */}
-        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-xl backdrop-blur-md flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-xl backdrop-blur-md flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
             {/* Period Selector */}
             <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
@@ -203,14 +207,29 @@ export const Reports: React.FC = () => {
                 <option value="FIRE_RESCUE" className="bg-slate-900">Fire / Rescue</option>
               </select>
             </div>
+
+            {/* Call Method Selector */}
+            <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+              <PhoneCall className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-slate-400 font-bold uppercase text-[10px]">Call Method:</span>
+              <select
+                value={callMethod}
+                onChange={(e) => setCallMethod(e.target.value)}
+                className="bg-transparent text-white font-bold text-xs focus:outline-none cursor-pointer"
+              >
+                <option value="ALL" className="bg-slate-900">All Calls</option>
+                <option value="VOICE_CALL" className="bg-slate-900">Voice Call</option>
+                <option value="PHONE_CALL" className="bg-slate-900">Phone Call</option>
+              </select>
+            </div>
           </div>
 
-          {/* Action Buttons */}
-          <div className="flex items-center gap-2.5">
+          {/* Action Buttons Row (Right-aligned) */}
+          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800/70">
             <button
               onClick={handleExportCSV}
               disabled={isLoading || !data}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-slate-700 text-xs font-bold transition-all shadow-md disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-slate-700 text-xs font-bold transition-all shadow-md disabled:opacity-50 whitespace-nowrap"
               title="Download CSV / Excel spreadsheet format"
             >
               <Download className="w-4 h-4 text-emerald-400" />
@@ -220,7 +239,7 @@ export const Reports: React.FC = () => {
             <button
               onClick={() => setShowPrintModal(true)}
               disabled={isLoading || !data}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-black shadow-lg shadow-blue-600/30 transition-all disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-black shadow-lg shadow-blue-600/30 transition-all disabled:opacity-50 whitespace-nowrap"
               title="Generate printable executive summary"
             >
               <Printer className="w-4 h-4" />
@@ -512,6 +531,7 @@ export const Reports: React.FC = () => {
               <thead className="bg-slate-950/80 text-[11px] uppercase tracking-wider text-slate-400 font-extrabold border-b border-slate-800 select-none">
                 <tr>
                   <th className="px-5 py-3">Reference No</th>
+                  <th className="px-5 py-3">Call Method</th>
                   <th className="px-5 py-3">Emergency Type</th>
                   <th className="px-5 py-3">Citizen Informant</th>
                   <th className="px-5 py-3">Assigned Station</th>
@@ -524,7 +544,7 @@ export const Reports: React.FC = () => {
               <tbody className="divide-y divide-slate-800/60">
                 {isLoading ? (
                   <tr>
-                    <td colSpan={8} className="text-center py-12 text-slate-500 italic">
+                    <td colSpan={9} className="text-center py-12 text-slate-500 italic">
                       <div className="flex items-center justify-center gap-2">
                         <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
                         <span>Loading emergency operations log...</span>
@@ -533,7 +553,7 @@ export const Reports: React.FC = () => {
                   </tr>
                 ) : filteredIncidents.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="text-center py-12 text-slate-500 italic">
+                    <td colSpan={9} className="text-center py-12 text-slate-500 italic">
                       No incidents match the selected filter criteria.
                     </td>
                   </tr>
@@ -547,6 +567,9 @@ export const Reports: React.FC = () => {
                       <tr key={inc.id} className="hover:bg-slate-800/40 transition-colors">
                         <td className="px-5 py-3.5 font-mono font-bold text-blue-400">
                           {inc.reference_number}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <CallMethodBadge method={inc.call_method} />
                         </td>
                         <td className="px-5 py-3.5">
                           <span

@@ -41,35 +41,53 @@ class IncidentController extends Controller
         $photoUrl = $request->input('photo_url') ?: ($request->input('photo') && is_string($request->input('photo')) ? $request->input('photo') : null);
         if ($request->hasFile('photo')) {
             $path = $request->file('photo')->store('evidence/photos', 'public');
-            $photoUrl = asset('storage/' . $path);
+            $photoUrl = '/api/' . ltrim($path, '/');
         }
 
         // Process video evidence file upload or string/data URI if present
         $videoUrl = $request->input('video_url') ?: ($request->input('video') && is_string($request->input('video')) ? $request->input('video') : null);
         if ($request->hasFile('video')) {
             $path = $request->file('video')->store('evidence/videos', 'public');
-            $videoUrl = asset('storage/' . $path);
+            $videoUrl = '/api/' . ltrim($path, '/');
         }
 
         // Decode base64 image data URI if provided to persist as file on disk
-        if ($photoUrl && preg_match('/^data:image\/(\w+);base64,/', $photoUrl, $matches)) {
+        if ($photoUrl && preg_match('/^data:image\/([a-zA-Z0-9.+-]+);base64,/', $photoUrl, $matches)) {
             $imageType = strtolower($matches[1]);
-            $imageData = base64_decode(substr($photoUrl, strpos($photoUrl, ',') + 1));
-            if ($imageData !== false) {
-                $filename = 'evidence/photos/' . uniqid('photo_') . '.' . ($imageType === 'jpeg' ? 'jpg' : $imageType);
+            $ext = match ($imageType) {
+                'jpeg', 'jpg', 'pjpeg' => 'jpg',
+                'png' => 'png',
+                'webp' => 'webp',
+                'heic' => 'heic',
+                'heif' => 'heif',
+                'gif' => 'gif',
+                default => preg_replace('/[^a-z0-9]/', '', $imageType) ?: 'jpg',
+            };
+            $encoded = preg_replace('/\s+/', '', substr($photoUrl, strpos($photoUrl, ',') + 1));
+            $imageData = base64_decode($encoded, true);
+            if ($imageData !== false && $imageData !== '') {
+                $filename = 'evidence/photos/' . uniqid('photo_') . '.' . $ext;
                 \Illuminate\Support\Facades\Storage::disk('public')->put($filename, $imageData);
-                $photoUrl = asset('storage/' . $filename);
+                $photoUrl = '/api/' . $filename;
             }
         }
 
         // Decode base64 video data URI if provided to persist as file on disk
-        if ($videoUrl && preg_match('/^data:video\/(\w+);base64,/', $videoUrl, $matches)) {
+        if ($videoUrl && preg_match('/^data:video\/([a-zA-Z0-9.+-]+);base64,/', $videoUrl, $matches)) {
             $videoType = strtolower($matches[1]);
-            $videoData = base64_decode(substr($videoUrl, strpos($videoUrl, ',') + 1));
-            if ($videoData !== false) {
-                $filename = 'evidence/videos/' . uniqid('video_') . '.' . $videoType;
+            $ext = match ($videoType) {
+                'quicktime', 'mov' => 'mov',
+                'mp4', 'm4v' => 'mp4',
+                'webm' => 'webm',
+                '3gpp', '3gp' => '3gp',
+                default => preg_replace('/[^a-z0-9]/', '', $videoType) ?: 'mp4',
+            };
+            $encoded = preg_replace('/\s+/', '', substr($videoUrl, strpos($videoUrl, ',') + 1));
+            $videoData = base64_decode($encoded, true);
+            if ($videoData !== false && $videoData !== '') {
+                $filename = 'evidence/videos/' . uniqid('video_') . '.' . $ext;
                 \Illuminate\Support\Facades\Storage::disk('public')->put($filename, $videoData);
-                $videoUrl = asset('storage/' . $filename);
+                $videoUrl = '/api/' . $filename;
             }
         }
 
@@ -108,6 +126,7 @@ class IncidentController extends Controller
                 'reference_number' => $refNumber,
                 'citizen_id' => $citizen->id,
                 'emergency_type' => $validated['emergency_type'],
+                'call_method' => Incident::CALL_METHOD_VOICE,
                 'description' => $validated['description'] ?? null,
                 'latitude' => $validated['latitude'],
                 'longitude' => $validated['longitude'],
@@ -144,6 +163,33 @@ class IncidentController extends Controller
         return response()->json([
             'success' => true,
             'data' => new IncidentResource($incident),
+        ]);
+    }
+
+    /**
+     * Serve uploaded citizen photo/video evidence cleanly across hosts and Vite proxy.
+     */
+    public function getEvidenceFile(string $folder, string $filename)
+    {
+        if (!in_array($folder, ['photos', 'videos'], true)) {
+            abort(404);
+        }
+
+        $safeName = basename($filename);
+        if ($safeName === '' || $safeName !== $filename || str_contains($safeName, '..')) {
+            abort(404);
+        }
+
+        $relativePath = "evidence/{$folder}/{$safeName}";
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+
+        if (!$disk->exists($relativePath)) {
+            abort(404);
+        }
+
+        return response()->file($disk->path($relativePath), [
+            'Cache-Control' => 'public, max-age=86400',
+            'Access-Control-Allow-Origin' => '*',
         ]);
     }
 }

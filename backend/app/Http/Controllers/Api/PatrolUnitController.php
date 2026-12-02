@@ -152,10 +152,19 @@ class PatrolUnitController extends Controller
             $stationId = (int) $user->police_station_id;
         }
 
+        // Normalize credentials before uniqueness validation and persistence
+        $request->merge([
+            'full_name'        => trim((string) $request->input('full_name', '')),
+            'email'            => strtolower(trim((string) $request->input('email', ''))),
+            'mobile_number'    => $request->filled('mobile_number') ? trim((string) $request->input('mobile_number')) : null,
+            'badge_number'     => strtoupper(trim((string) $request->input('badge_number', ''))),
+            'patrol_unit_name' => $request->filled('patrol_unit_name') ? trim((string) $request->input('patrol_unit_name')) : null,
+        ]);
+
         $validated = $request->validate([
             'full_name'           => 'required|string|max:150',
             'email'               => 'required|email|max:200|unique:users,email',
-            'mobile_number'       => 'required|string|max:20',
+            'mobile_number'       => 'nullable|string|max:20',
             'password'            => 'required|string|min:8',
             'badge_number'        => 'required|string|max:50|unique:patrol_officers,badge_number',
             'patrol_unit_name'    => 'nullable|string|max:100',
@@ -177,8 +186,8 @@ class PatrolUnitController extends Controller
             // 1. Create user account
             $newUser = User::create([
                 'full_name'         => $validated['full_name'],
-                'email'             => $validated['email'],
-                'mobile_number'     => $validated['mobile_number'],
+                'email'             => strtolower(trim($validated['email'])),
+                'mobile_number'     => $validated['mobile_number'] ?? null,
                 'password'          => Hash::make($validated['password']),
                 'role'              => User::ROLE_PATROL_OFFICER,
                 'status'            => User::STATUS_ACTIVE,
@@ -189,7 +198,7 @@ class PatrolUnitController extends Controller
             $patrol = PatrolOfficer::create([
                 'user_id'             => $newUser->id,
                 'police_station_id'   => $stationId,
-                'badge_number'        => $validated['badge_number'],
+                'badge_number'        => strtoupper(trim($validated['badge_number'])),
                 'patrol_unit_name'    => $validated['patrol_unit_name'] ?? null,
                 'availability_status' => $validated['availability_status'] ?? 'OFFLINE',
             ]);
@@ -223,8 +232,20 @@ class PatrolUnitController extends Controller
 
         $user = $request->user();
 
+        $mergeUpdates = [];
+        if ($request->filled('full_name')) $mergeUpdates['full_name'] = trim((string) $request->input('full_name'));
+        if ($request->filled('email')) $mergeUpdates['email'] = strtolower(trim((string) $request->input('email')));
+        if ($request->filled('badge_number')) $mergeUpdates['badge_number'] = strtoupper(trim((string) $request->input('badge_number')));
+        if ($request->has('mobile_number')) $mergeUpdates['mobile_number'] = $request->filled('mobile_number') ? trim((string) $request->input('mobile_number')) : null;
+        if ($request->has('patrol_unit_name')) $mergeUpdates['patrol_unit_name'] = $request->filled('patrol_unit_name') ? trim((string) $request->input('patrol_unit_name')) : null;
+        if ($mergeUpdates) {
+            $request->merge($mergeUpdates);
+        }
+
         $validated = $request->validate([
             'full_name'           => 'nullable|string|max:150',
+            'email'               => ['nullable', 'email', 'max:200', Rule::unique('users', 'email')->ignore($patrolUnit->user_id)],
+            'password'            => 'nullable|string|min:8',
             'mobile_number'       => 'nullable|string|max:20',
             'badge_number'        => ['nullable', 'string', 'max:50', Rule::unique('patrol_officers', 'badge_number')->ignore($patrolUnit->id)],
             'patrol_unit_name'    => 'nullable|string|max:100',
@@ -237,19 +258,23 @@ class PatrolUnitController extends Controller
             // Update linked user record
             $userUpdates = array_filter([
                 'full_name'     => $validated['full_name'] ?? null,
+                'email'         => isset($validated['email']) ? strtolower(trim($validated['email'])) : null,
                 'mobile_number' => $validated['mobile_number'] ?? null,
-            ]);
+            ], fn($v) => $v !== null && $v !== '');
+            if (!empty($validated['password'])) {
+                $userUpdates['password'] = Hash::make($validated['password']);
+            }
             if ($userUpdates && $patrolUnit->user) {
                 $patrolUnit->user->update($userUpdates);
             }
 
             // Update patrol officer record
             $officerUpdates = array_filter([
-                'badge_number'        => $validated['badge_number'] ?? null,
+                'badge_number'        => isset($validated['badge_number']) ? strtoupper(trim($validated['badge_number'])) : null,
                 'patrol_unit_name'    => $validated['patrol_unit_name'] ?? null,
                 'availability_status' => $validated['availability_status'] ?? null,
                 'police_station_id'   => ($user->isAdmin() && isset($validated['police_station_id'])) ? $validated['police_station_id'] : null,
-            ]);
+            ], fn($v) => $v !== null);
             if ($officerUpdates) {
                 $patrolUnit->update($officerUpdates);
                 // Sync user's station if admin changed station

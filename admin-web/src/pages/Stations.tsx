@@ -3,9 +3,10 @@ import { Header } from '../components/Header';
 import { stationService, CreateStationPayload } from '../services/stationService';
 import { PoliceStation } from '../types';
 import { getStationLogo } from '../utils/stationLogo';
+import { LocationPickerMap } from '../components/LocationPickerMap';
 import {
   Building2, Phone, MapPin, Plus, X, Search,
-  CheckCircle, AlertCircle, RefreshCw, Compass
+  CheckCircle, AlertCircle, RefreshCw, Compass, Mail, Lock, Eye, EyeOff
 } from 'lucide-react';
 
 interface Toast {
@@ -25,10 +26,13 @@ const AddStationModal: React.FC<AddStationModalProps> = ({ onClose, onSuccess })
     station_code: '',
     address: '',
     contact_number: '',
+    email: '',
+    password: '',
     latitude: '8.9475',
     longitude: '125.5406',
   });
-  const [showCoordinates, setShowCoordinates] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showMapPicker, setShowMapPicker] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -44,6 +48,16 @@ const AddStationModal: React.FC<AddStationModalProps> = ({ onClose, onSuccess })
     }
     if (!form.address.trim()) e.address = 'Complete station address is required';
     if (!form.contact_number.trim()) e.contact_number = 'Contact number is required';
+    if (!form.email.trim()) {
+      e.email = 'Email / Username is required';
+    } else if (/\s/.test(form.email.trim())) {
+      e.email = 'Email / Username cannot contain spaces';
+    }
+    if (!form.password) {
+      e.password = 'Password is required';
+    } else if (form.password.length < 6) {
+      e.password = 'Password must be at least 6 characters';
+    }
 
     if (form.latitude && isNaN(Number(form.latitude))) {
       e.latitude = 'Latitude must be a valid number';
@@ -67,6 +81,8 @@ const AddStationModal: React.FC<AddStationModalProps> = ({ onClose, onSuccess })
         station_code: form.station_code.trim().toUpperCase(),
         address: form.address.trim(),
         contact_number: form.contact_number.trim(),
+        email: form.email.trim().toLowerCase(),
+        password: form.password,
         latitude: form.latitude ? parseFloat(form.latitude) : 8.9475,
         longitude: form.longitude ? parseFloat(form.longitude) : 125.5406,
       };
@@ -93,7 +109,7 @@ const AddStationModal: React.FC<AddStationModalProps> = ({ onClose, onSuccess })
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-800/40">
           <div className="flex items-center gap-2.5">
@@ -191,22 +207,83 @@ const AddStationModal: React.FC<AddStationModalProps> = ({ onClose, onSuccess })
             )}
           </div>
 
-          {/* Optional GIS Coordinates Section */}
+          {/* Desk Login Credentials (shown only during registration) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                Email / Username *
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={form.email}
+                  onChange={e => set('email', e.target.value)}
+                  placeholder="e.g. station7@emergencylink.ph"
+                  autoComplete="off"
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl pl-9 pr-3.5 py-2.5 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              {errors.email && (
+                <p className="text-red-400 text-[11px] mt-1 font-medium">{errors.email}</p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                Password *
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={form.password}
+                  onChange={e => set('password', e.target.value)}
+                  placeholder="Min. 6 characters"
+                  autoComplete="new-password"
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl pl-9 pr-9 py-2.5 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(p => !p)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {errors.password && (
+                <p className="text-red-400 text-[11px] mt-1 font-medium">{errors.password}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive Map Pin & Geographic Coordinates Section */}
           <div className="pt-2 border-t border-slate-800">
             <button
               type="button"
-              onClick={() => setShowCoordinates(prev => !prev)}
+              onClick={() => setShowMapPicker(prev => !prev)}
               className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 font-bold transition-colors"
             >
               <Compass className="w-3.5 h-3.5" />
-              <span>{showCoordinates ? 'Hide Geographic Coordinates' : 'Set Geographic Coordinates (Optional)'}</span>
+              <span>{showMapPicker ? 'Hide Station Location Map' : 'Pin Station Location on Map'}</span>
             </button>
 
-            {showCoordinates && (
+            {showMapPicker && (
               <div className="mt-3 p-3.5 bg-slate-800/60 border border-slate-700/50 rounded-xl space-y-3">
-                <p className="text-[11px] text-slate-400">
-                  Coordinates are used by emergency dispatch to pinpoint station radius on the map. Defaulted to the regional metropolitan center if left unchanged.
-                </p>
+                <LocationPickerMap
+                  latitude={parseFloat(form.latitude) || 8.9475}
+                  longitude={parseFloat(form.longitude) || 125.5406}
+                  onChange={(lat, lng) => {
+                    setForm(f => ({
+                      ...f,
+                      latitude: String(lat),
+                      longitude: String(lng),
+                    }));
+                  }}
+                  heightClass="h-52"
+                />
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
@@ -415,7 +492,7 @@ export const Stations: React.FC = () => {
                   <div className="flex items-center justify-between mb-3">
                     <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-slate-800/90 to-slate-900/90 border border-slate-700/80 p-1.5 flex items-center justify-center overflow-hidden shadow-inner shrink-0">
                       <img
-                        src={getStationLogo(station.stationCode, station.stationName)}
+                        src={getStationLogo(station.stationCode, station.stationName, station.logoUrl)}
                         alt={station.stationName}
                         className="w-full h-full object-contain"
                         onError={(e) => {

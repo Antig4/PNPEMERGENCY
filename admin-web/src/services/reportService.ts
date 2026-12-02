@@ -40,6 +40,7 @@ export interface ReportIncidentItem {
   id: string;
   reference_number: string;
   emergency_type: string;
+  call_method?: 'VOICE_CALL' | 'PHONE_CALL';
   status: string;
   citizen_name: string;
   citizen_mobile: string;
@@ -65,6 +66,7 @@ export interface ReportFilterParams {
   date_range?: string;
   station_id?: string;
   emergency_type?: string;
+  call_method?: string;
 }
 
 export const reportService = {
@@ -78,6 +80,9 @@ export const reportService = {
     }
     if (filters?.emergency_type && filters.emergency_type !== 'ALL') {
       params.emergency_type = filters.emergency_type;
+    }
+    if (filters?.call_method && filters.call_method !== 'ALL') {
+      params.call_method = filters.call_method;
     }
 
     const isStation = typeof window !== 'undefined' && window.location.pathname.startsWith('/station');
@@ -132,13 +137,15 @@ export const reportService = {
     // Detailed Incidents Log
     rows.push('--- DETAILED INCIDENT LOGS ---');
     rows.push(
-      'Reference No,Emergency Type,Status,Citizen Informant,Citizen Contact,Assigned Station,Patrol Unit,Reported At,Resolved At,Duration (Mins),Outcome,Description'
+      'Reference No,Call Method,Emergency Type,Status,Citizen Informant,Citizen Contact,Assigned Station,Patrol Unit,Reported At,Resolved At,Duration (Mins),Outcome,Description'
     );
 
     data.incidents.forEach((inc) => {
       const escape = (str?: string | null) => `"${(str || '').replace(/"/g, '""')}"`;
+      const callLabel = inc.call_method === 'PHONE_CALL' ? 'Phone Call' : 'Voice Call';
       rows.push([
         escape(inc.reference_number),
+        escape(callLabel),
         escape(inc.emergency_type),
         escape(inc.status),
         escape(inc.citizen_name),

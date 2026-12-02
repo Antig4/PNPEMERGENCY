@@ -38,6 +38,7 @@ class CallController extends Controller
             'role' => 'nullable|string|in:STATION,PATROL,CITIZEN',
             'initiator_role' => 'nullable|string|in:PATROL_OFFICER,CITIZEN',
             'incident_id' => 'nullable|string',
+            'target_patrol_id' => 'nullable|string',
             'channel_name' => 'nullable|string',
             'peer_data' => 'nullable|array',
             'timestamp' => 'nullable|numeric',
@@ -54,13 +55,30 @@ class CallController extends Controller
         }
 
         $existing = Cache::get(self::CACHE_KEY, []);
-        $role = $validated['role'] ?? ($existing['role'] ?? 'PATROL');
-        $incidentId = $validated['incident_id'] ?? ($existing['incidentId'] ?? null);
+        $isNewRing = $validated['status'] === 'RINGING';
+
+        $role = $validated['role'] ?? (!$isNewRing ? ($existing['role'] ?? 'PATROL') : 'PATROL');
+        $incidentId = $validated['incident_id'] ?? (!$isNewRing ? ($existing['incidentId'] ?? null) : null);
+        $targetPatrolId = $validated['target_patrol_id'] ?? (!$isNewRing ? ($existing['targetPatrolId'] ?? null) : null);
+
+        // Server-authoritative patrol resolution: if Citizen calls PATROL for an incident,
+        // lock recipient exclusively to the patrol officer assigned to that incident.
+        if ($role === 'PATROL' && empty($targetPatrolId) && !empty($incidentId)) {
+            $incQuery = \App\Models\Incident::query()->where('reference_number', $incidentId);
+            if (is_numeric($incidentId)) {
+                $incQuery->orWhere('id', (int) $incidentId);
+            }
+            $assignedPatrolId = $incQuery->value('assigned_patrol_id');
+            if ($assignedPatrolId) {
+                $targetPatrolId = (string) $assignedPatrolId;
+            }
+        }
+
         $timestamp = $validated['timestamp'] ?? (int)(microtime(true) * 1000);
 
         $channelName = $validated['channel_name'] ?? null;
         if (!$channelName) {
-            if ($validated['status'] === 'RINGING' || empty($existing['channelName'])) {
+            if ($isNewRing || empty($existing['channelName'])) {
                 $channelName = AgoraTokenService::buildChannelName($role, $incidentId, $timestamp);
             } else {
                 $channelName = $existing['channelName'];
@@ -76,6 +94,7 @@ class CallController extends Controller
             'role' => $role,
             'initiatorRole' => $validated['initiator_role'] ?? ($existing['initiatorRole'] ?? 'PATROL_OFFICER'),
             'incidentId' => $incidentId,
+            'targetPatrolId' => $targetPatrolId ? (string) $targetPatrolId : null,
             'channelName' => $channelName,
             'peerData' => $validated['peer_data'] ?? ($existing['peerData'] ?? null),
             'timestamp' => $timestamp,

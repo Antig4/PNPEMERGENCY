@@ -64,6 +64,15 @@ class PoliceStationSeeder extends Seeder
                 'contact_number' => '09985987301',
                 'status' => 'ACTIVE',
             ],
+            [
+                'station_name' => 'BCPS6',
+                'station_code' => 'BCPO-PS6',
+                'address' => 'P-10 Brgy. Los Angeles, Butuan City',
+                'latitude' => 9.014455,
+                'longitude' => 125.609472,
+                'contact_number' => '09641324263',
+                'status' => 'ACTIVE',
+            ],
         ];
 
         foreach ($stations as $data) {

@@ -30,6 +30,11 @@ export interface Incident {
   citizenName: string;
   contactNumber: string;
   citizenMobile?: string;
+  callMethod?: 'VOICE_CALL' | 'PHONE_CALL';
+  callerName?: string;
+  callerPhone?: string;
+  locationDetails?: string;
+  barangay?: string;
   emergencyType: EmergencyCategory;
   description?: string;
   latitude: number;

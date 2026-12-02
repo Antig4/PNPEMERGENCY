@@ -15,17 +15,14 @@ export const StationMap: React.FC = () => {
 
   const loadMapData = useCallback(async () => {
     try {
-      const [incData, patData, dashData] = await Promise.all([
+      const [incData, patData, allStations] = await Promise.all([
         stationService.getIncidents(),
         stationService.getPatrols(),
-        stationService.getDashboard(),
+        stationService.getStations(),
       ]);
       setIncidents(incData);
       setPatrols(patData);
-      // Build a single-station array from the dashboard response
-      if (dashData.station) {
-        setStations([dashData.station as unknown as PoliceStation]);
-      }
+      setStations(allStations);
     } catch (e) {
       console.warn('StationMap fetch error:', e);
     } finally {
@@ -57,6 +54,7 @@ export const StationMap: React.FC = () => {
           selectedIncident={selectedIncident}
           onSelectIncident={(inc) => setSelectedIncident(inc)}
           enableHeatmap={false}
+          currentStationId={user?.station?.id ? String(user.station.id) : undefined}
         />
       </div>
     </div>

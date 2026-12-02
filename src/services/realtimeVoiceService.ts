@@ -68,6 +68,11 @@ class RealtimeVoiceService {
   private sessionSeq = 0;
   private hasRemoteAgoraUser = false;
   private peerWatchTimer: any = null;
+  private activeTransport: 'agora' | 'chunks' | null = null;
+
+  getActiveTransport(): 'agora' | 'chunks' | null {
+    return this.activeTransport;
+  }
 
   private reportTransport(role: 'PATROL' | 'CITIZEN', transport: 'agora' | 'chunks'): void {
     fetch(`${API_BASE_URL}/call/transport`, {
@@ -136,6 +141,7 @@ class RealtimeVoiceService {
     // 1. Try real-time Agora RTC when native SDK is compiled into the build (APK / Dev Client)
     const agoraStarted = await this.startAgoraNative(myRole, mySession, channelName);
     if (agoraStarted) {
+      this.activeTransport = 'agora';
       this.startPeerTransportWatcher(myRole, mySession);
       return;
     }
@@ -145,6 +151,7 @@ class RealtimeVoiceService {
     }
 
     // 2. Fallback to expo-audio chunk relay (Expo Go, unset AGORA_APP_ID, or peer uses chunks)
+    this.activeTransport = 'chunks';
     this.reportTransport(myRole, 'chunks');
     await this.startNativeEngine(mySession);
     if (!this.isActive || mySession !== this.sessionSeq) return;
@@ -207,6 +214,7 @@ class RealtimeVoiceService {
           console.log('[RealtimeVoice] Remote peer uses chunk bridge — switching cleanly to chunk relay.');
           this.teardownAgoraEngine();
           if (!this.isActive || mySession !== this.sessionSeq) return;
+          this.activeTransport = 'chunks';
           this.reportTransport(myRole, 'chunks');
           await this.startNativeEngine(mySession);
           if (this.isActive && mySession === this.sessionSeq) {
@@ -246,6 +254,18 @@ class RealtimeVoiceService {
       }
 
       if (!this.isActive || mySession !== this.sessionSeq) return false;
+
+      // Release any non-recording doNotMix audio session (e.g. dispatch alert player)
+      // before react-native-agora acquires Android mic and speakerphone routing.
+      try {
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          allowsRecording: true,
+          shouldRouteThroughEarpiece: false,
+          allowsBackgroundRecording: false,
+          interruptionMode: 'mixWithOthers',
+        } as any);
+      } catch (_) {}
 
       const Agora = require('react-native-agora');
       const engine = Agora.createAgoraRtcEngine();
@@ -345,6 +365,7 @@ class RealtimeVoiceService {
 
   async stop(): Promise<void> {
     this.isActive = false;
+    this.activeTransport = null;
     this.sessionSeq++;
 
     this.teardownAgoraEngine();

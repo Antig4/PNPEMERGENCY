@@ -60,16 +60,16 @@ class AuthController extends Controller
         $input = trim($validated['email_or_badge']);
         $user = null;
 
-        // Check if input matches email
+        // Check if input matches email (case-insensitive for SQLite/PostgreSQL compatibility)
         if (filter_var($input, FILTER_VALIDATE_EMAIL)) {
-            $user = User::where('email', strtolower($input))->first();
+            $user = User::whereRaw('LOWER(TRIM(email)) = ?', [strtolower($input)])->first();
         } else {
-            // Check if input matches Patrol Officer badge number
-            $officer = PatrolOfficer::where('badge_number', strtoupper($input))->first();
+            // Check if input matches Patrol Officer badge number (case-insensitive)
+            $officer = PatrolOfficer::whereRaw('UPPER(TRIM(badge_number)) = ?', [strtoupper($input)])->first();
             if ($officer) {
                 $user = $officer->user;
             } else {
-                $user = User::where('email', strtolower($input))->first();
+                $user = User::whereRaw('LOWER(TRIM(email)) = ?', [strtolower($input)])->first();
             }
         }
 

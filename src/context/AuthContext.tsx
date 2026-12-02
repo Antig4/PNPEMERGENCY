@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, LoginDTO, RegisterDTO } from '../types/auth';
+import { User, LoginDTO, RegisterDTO, UpdateCitizenProfileDTO } from '../types/auth';
 import { Incident } from '../types/incident';
 import { authService } from '../services/authService';
 import { incidentService } from '../services/incidentService';
@@ -12,6 +12,7 @@ interface AuthContextType {
   activeIncident: Incident | null;
   login: (credentials: LoginDTO) => Promise<User>;
   register: (data: RegisterDTO) => Promise<User>;
+  updateProfile: (data: UpdateCitizenProfileDTO) => Promise<User>;
   logout: () => Promise<void>;
   refreshActiveIncident: () => Promise<Incident | null>;
   setActiveIncident: (incident: Incident | null) => void;
@@ -101,6 +102,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const updateProfile = async (data: UpdateCitizenProfileDTO): Promise<User> => {
+    const updatedUser = await authService.updateCitizenProfile(data);
+    setUser(updatedUser);
+    return updatedUser;
+  };
+
   const logout = async () => {
     setIsLoading(true);
     try {
@@ -123,6 +130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeIncident,
         login,
         register,
+        updateProfile,
         logout,
         refreshActiveIncident,
         setActiveIncident,

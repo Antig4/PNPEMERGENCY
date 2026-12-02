@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -15,9 +15,44 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getStationLogo } from '../utils/stationLogo';
+import { COMMAND_CENTER_UPDATED_EVENT, settingsService } from '../services/settingsService';
 
 export const Sidebar: React.FC = () => {
   const { user, isAdmin, isStationUser, logout } = useAuth();
+  const [commandCenterLogo, setCommandCenterLogo] = useState<string>(() => {
+    try {
+      return localStorage.getItem('pnp_cc_logo_url') || '/stations/command-center.png';
+    } catch {
+      return '/stations/command-center.png';
+    }
+  });
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+
+    settingsService
+      .getCommandCenterProfile()
+      .then((profile) => {
+        if (!cancelled) {
+          setCommandCenterLogo(profile.logoUrl || '/stations/command-center.png');
+        }
+      })
+      .catch(() => {
+        // Keep fallback logo if fetch fails
+      });
+
+    const handleUpdate = (e: Event) => {
+      const customEvent = e as CustomEvent<{ logoUrl?: string | null }>;
+      setCommandCenterLogo(customEvent.detail?.logoUrl || '/stations/command-center.png');
+    };
+
+    window.addEventListener(COMMAND_CENTER_UPDATED_EVENT, handleUpdate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(COMMAND_CENTER_UPDATED_EVENT, handleUpdate);
+    };
+  }, [isAdmin]);
 
   const handleLogout = async () => {
     try {
@@ -67,7 +102,7 @@ export const Sidebar: React.FC = () => {
         <div className="px-5 py-5 border-b border-slate-800 flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl border border-blue-500/40 bg-gradient-to-br from-slate-800/90 to-slate-900/90 p-1 flex items-center justify-center shadow-lg shadow-blue-500/10 shrink-0">
             <img
-              src={isStationUser ? getStationLogo(user?.station?.station_code, stationName) : "/stations/command-center.png"}
+              src={isStationUser ? getStationLogo(user?.station?.station_code, stationName, user?.station?.logo_url) : commandCenterLogo}
               alt="Butuan City Police Office"
               className="w-full h-full object-contain drop-shadow"
             />
@@ -85,7 +120,7 @@ export const Sidebar: React.FC = () => {
           <div className="mx-4 mt-3 px-3 py-2.5 rounded-xl bg-indigo-600/10 border border-indigo-500/20 flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-slate-800/80 p-0.5 border border-indigo-500/30 flex items-center justify-center shrink-0">
               <img
-                src={getStationLogo(user?.station?.station_code, stationName)}
+                src={getStationLogo(user?.station?.station_code, stationName, user?.station?.logo_url)}
                 alt={stationName}
                 className="w-full h-full object-contain drop-shadow"
               />

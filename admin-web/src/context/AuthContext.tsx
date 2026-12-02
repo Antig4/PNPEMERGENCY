@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User } from '../types';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { StationInfo, User } from '../types';
 import { authService } from '../services/authService';
 
 interface AuthContextType {
@@ -10,6 +10,8 @@ interface AuthContextType {
   isLoading: boolean;
   login: (emailOrBadge: string, pass: string) => Promise<User>;
   logout: () => Promise<void>;
+  updateUserSession: (updatedUser: Partial<User>) => void;
+  updateStationSession: (station: StationInfo, updatedUser?: Partial<User>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -50,6 +52,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const persistUser = useCallback((transform: (prev: User) => User) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const merged = transform(prev);
+      try {
+        localStorage.setItem('admin_user', JSON.stringify(merged));
+      } catch (_) {}
+      return merged;
+    });
+  }, []);
+
+  const updateUserSession = useCallback((updatedUser: Partial<User>) => {
+    persistUser((prev) => ({
+      ...prev,
+      ...updatedUser,
+    }));
+  }, [persistUser]);
+
+  const updateStationSession = useCallback((station: StationInfo, updatedUser?: Partial<User>) => {
+    persistUser((prev) => ({
+      ...prev,
+      ...updatedUser,
+      station: {
+        ...(prev.station || {}),
+        ...station,
+        name: station.station_name || station.name || prev.station?.name,
+      },
+    }));
+  }, [persistUser]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -60,6 +92,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         login,
         logout,
+        updateUserSession,
+        updateStationSession,
       }}
     >
       {children}

@@ -1,6 +1,7 @@
 import { api } from './api';
 import { callAudioService } from './callAudioService';
 import { realtimeVoiceService } from './realtimeVoiceService';
+import { storage } from '../utils/storage';
 
 export type CallRole = 'STATION' | 'PATROL' | 'CITIZEN';
 
@@ -11,6 +12,7 @@ export interface CallBridgeEvent {
   role: CallRole;
   initiatorRole?: 'PATROL_OFFICER' | 'CITIZEN';
   incidentId?: string;
+  targetPatrolId?: string;
   channelName?: string;
   timestamp?: number;
 }
@@ -78,6 +80,67 @@ class CallBridgeService {
     this.startServerSignalingSync();
   }
 
+  /**
+   * Ensures only the intended recipient device/session rings and displays the incoming call:
+   * - STATION calls never ring native mobile receivers.
+   * - Citizen -> Patrol calls ONLY ring the specific assigned Patrol Officer (`targetPatrolId`).
+   * - Patrol -> Citizen calls never ring other Patrol Officer-only devices.
+   */
+  private async isIntendedRecipient(evt: CallBridgeEvent): Promise<boolean> {
+    if (this.isCallInitiator) {
+      return true;
+    }
+
+    if (evt.role === 'STATION') {
+      return false;
+    }
+
+    const isWebBrowser =
+      typeof window !== 'undefined' &&
+      typeof window.location?.pathname === 'string' &&
+      typeof localStorage !== 'undefined';
+    const isWebPatrolRoute = isWebBrowser && window.location.pathname.includes('/patrol');
+
+    if (evt.role === 'PATROL' && evt.initiatorRole === 'CITIZEN') {
+      if (isWebBrowser && !isWebPatrolRoute) {
+        return false;
+      }
+
+      const rawPatrol = await storage.getItem('patrol_auth_user');
+      if (!rawPatrol) {
+        return false;
+      }
+
+      if (evt.targetPatrolId) {
+        try {
+          const patrolObj = JSON.parse(rawPatrol);
+          if (!patrolObj?.id || String(patrolObj.id) !== String(evt.targetPatrolId)) {
+            return false;
+          }
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    if (evt.role === 'CITIZEN' && evt.initiatorRole === 'PATROL_OFFICER') {
+      if (isWebPatrolRoute) {
+        return false;
+      }
+
+      const [rawPatrol, rawCitizen] = await Promise.all([
+        storage.getItem('patrol_auth_user'),
+        storage.getItem('auth_user'),
+      ]);
+      if (rawPatrol && !rawCitizen) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
   private startServerSignalingSync() {
     if (this.serverSyncInterval) {
       clearTimeout(this.serverSyncInterval);
@@ -110,7 +173,6 @@ class CallBridgeService {
           const serverCall = res.data;
 
           if (serverCall && serverCall.status) {
-            this.serverConfirmedCall = true;
             const mappedEvent: CallBridgeEvent = {
               status: serverCall.status,
               callerName: serverCall.callerName || '',
@@ -118,19 +180,23 @@ class CallBridgeService {
               role: serverCall.role || 'PATROL',
               initiatorRole: serverCall.initiatorRole || 'PATROL_OFFICER',
               incidentId: serverCall.incidentId,
+              targetPatrolId: serverCall.targetPatrolId || serverCall.target_patrol_id || undefined,
               channelName: serverCall.channelName || serverCall.channel_name,
               timestamp: serverCall.timestamp || Date.now(),
             };
 
-            // === ROLE GUARD ===
-            // Calls where role === 'STATION' are directed to the web station desk.
-            // A native client should ONLY process a STATION call if this client was the one
-            // who INITIATED the call (i.e. Citizen calling the Station desk).
-            // If this client did NOT initiate the station call (e.g. an on-duty Patrol Officer),
-            // completely ignore it so the officer's device never rings or intercepts the station call.
-            if (mappedEvent.role === 'STATION' && !this.isCallInitiator) {
+            if (mappedEvent.status === 'ENDED' && !this.currentCall && !this.voiceStarted) {
               return;
             }
+
+            if (mappedEvent.status !== 'ENDED') {
+              const intended = await this.isIntendedRecipient(mappedEvent);
+              if (!intended) {
+                return;
+              }
+            }
+
+            this.serverConfirmedCall = true;
 
             const previousStatus = this.currentCall?.status;
             const channelChanged = Boolean(
@@ -227,7 +293,11 @@ class CallBridgeService {
     scheduleNext();
   }
 
-  private handleIncomingEvent(evt: CallBridgeEvent) {
+  private async handleIncomingEvent(evt: CallBridgeEvent) {
+    if (evt.status !== 'ENDED' && !(await this.isIntendedRecipient(evt))) {
+      return;
+    }
+
     const previousStatus = this.currentCall?.status;
     const statusChanged = !this.currentCall || previousStatus !== evt.status;
 
@@ -328,6 +398,7 @@ class CallBridgeService {
             role: evt.role,
             initiator_role: evt.initiatorRole,
             incident_id: evt.incidentId,
+            target_patrol_id: evt.targetPatrolId || null,
             channel_name: evt.channelName,
             timestamp: evt.timestamp,
           }),
@@ -348,7 +419,8 @@ class CallBridgeService {
     callerNumber: string,
     role: CallRole = 'PATROL',
     initiatorRole: 'PATROL_OFFICER' | 'CITIZEN' = 'PATROL_OFFICER',
-    incidentId?: string
+    incidentId?: string,
+    targetPatrolId?: string
   ) {
     this.lastLocalActionTime = Date.now();
     this.voiceStarted = false;
@@ -370,6 +442,7 @@ class CallBridgeService {
       role,
       initiatorRole,
       incidentId,
+      targetPatrolId,
       channelName,
       timestamp: ts,
     };

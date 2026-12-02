@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, Modal, TouchableOpacity } from 'react-native';
 import { ShieldAlert, Navigation, Phone, User, Check, X, MapPin } from 'lucide-react-native';
 import { SystemNotification } from '../../services/notificationService';
 import { DeclineReasonModal } from './DeclineReasonModal';
 import { DeclineReason } from '../../types/patrol';
+import { dispatchAlertAudioService } from '../../services/dispatchAlertAudioService';
 
 interface EmergencyDispatchModalProps {
   notification: SystemNotification | null;
@@ -18,12 +19,33 @@ export const EmergencyDispatchModal: React.FC<EmergencyDispatchModalProps> = ({
 }) => {
   const [showDeclineReason, setShowDeclineReason] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (notification && !showDeclineReason) {
+      void dispatchAlertAudioService.startAlert();
+    } else {
+      dispatchAlertAudioService.stopAlert();
+    }
+
+    return () => {
+      dispatchAlertAudioService.stopAlert();
+    };
+  }, [notification, showDeclineReason]);
+
   if (!notification) return null;
 
   const data = notification.data || notification || {};
   const incidentId = notification.incidentId || data.incidentId || notification.referenceNumber || data.referenceNumber || 'INC-00021';
+  const displayReference = notification.referenceNumber || data.referenceNumber || incidentId;
+  const isPhoneReport = data.callMethod === 'PHONE_CALL' || data.call_method === 'PHONE_CALL';
+  const callerDisplayName = isPhoneReport
+    ? (data.callerName || data.caller_name || data.citizenName || 'Phone Caller (No Name Provided)')
+    : (data.citizenName || 'Registered Citizen (Juan dela Cruz)');
+  const callerDisplayPhone = isPhoneReport
+    ? (data.callerPhone || data.caller_phone || data.contactNumber || data.citizenMobile || 'No phone number provided')
+    : (data.contactNumber || '0917 123 4567');
 
   const handleDeclineSubmit = (reason: DeclineReason, note: string) => {
+    dispatchAlertAudioService.stopAlert();
     setShowDeclineReason(false);
     onDecline(incidentId, reason, note);
   };
@@ -40,7 +62,7 @@ export const EmergencyDispatchModal: React.FC<EmergencyDispatchModalProps> = ({
 
             <View style={styles.content}>
               <View style={styles.rowBetween}>
-                <Text style={styles.incId}>{incidentId}</Text>
+                <Text style={styles.incId}>{displayReference}</Text>
                 <View style={styles.distBadge}>
                   <Navigation color="#60A5FA" size={13} />
                   <Text style={styles.distText}>{data.distanceKm || 0.8} km away</Text>
@@ -52,12 +74,12 @@ export const EmergencyDispatchModal: React.FC<EmergencyDispatchModalProps> = ({
               <View style={styles.infoBox}>
                 <View style={styles.infoRow}>
                   <User color="#64748B" size={16} />
-                  <Text style={styles.infoVal}>{data.citizenName || 'Registered Citizen (Juan dela Cruz)'}</Text>
+                  <Text style={styles.infoVal}>{callerDisplayName}</Text>
                 </View>
 
                 <View style={styles.infoRow}>
                   <Phone color="#64748B" size={16} />
-                  <Text style={styles.infoVal}>{data.contactNumber || '0917 123 4567'}</Text>
+                  <Text style={styles.infoVal}>{callerDisplayPhone}</Text>
                 </View>
 
                 <View style={styles.infoRow}>
@@ -69,7 +91,9 @@ export const EmergencyDispatchModal: React.FC<EmergencyDispatchModalProps> = ({
 
                 {data.description ? (
                   <View style={styles.noteBox}>
-                    <Text style={styles.noteLabel}>CITIZEN NOTE:</Text>
+                    <Text style={styles.noteLabel}>
+                      {isPhoneReport ? 'INCIDENT DETAIL:' : 'CITIZEN NOTE:'}
+                    </Text>
                     <Text style={styles.noteText}>{data.description}</Text>
                   </View>
                 ) : null}
@@ -92,12 +116,24 @@ export const EmergencyDispatchModal: React.FC<EmergencyDispatchModalProps> = ({
               </Text>
 
               <View style={styles.btnRow}>
-                <TouchableOpacity style={styles.btnDecline} onPress={() => setShowDeclineReason(true)}>
+                <TouchableOpacity
+                  style={styles.btnDecline}
+                  onPress={() => {
+                    dispatchAlertAudioService.stopAlert();
+                    setShowDeclineReason(true);
+                  }}
+                >
                   <X color="#FCA5A5" size={18} />
                   <Text style={styles.btnDeclineText}>DECLINE</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.btnAccept} onPress={() => onAccept(incidentId)}>
+                <TouchableOpacity
+                  style={styles.btnAccept}
+                  onPress={() => {
+                    dispatchAlertAudioService.stopAlert();
+                    onAccept(incidentId);
+                  }}
+                >
                   <Check color="#FFFFFF" size={20} strokeWidth={3} />
                   <Text style={styles.btnAcceptText}>ACCEPT</Text>
                 </TouchableOpacity>

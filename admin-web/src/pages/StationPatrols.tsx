@@ -10,7 +10,7 @@ import {
 } from '../services/patrolUnitService';
 import {
   Car, Plus, Search, RefreshCw, Shield, MapPin, Edit3, UserPlus,
-  ArrowRightLeft, X, Eye, CheckCircle, AlertCircle
+  ArrowRightLeft, X, Eye, EyeOff, CheckCircle, AlertCircle
 } from 'lucide-react';
 
 // ─── Status Config ─────────────────────────────────────────────────────────────
@@ -45,6 +45,7 @@ const AddUnitModal: React.FC<AddUnitModalProps> = ({ officers, onClose, onSucces
   const [email, setEmail] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [badgeNumber, setBadgeNumber] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -79,12 +80,17 @@ const AddUnitModal: React.FC<AddUnitModalProps> = ({ officers, onClose, onSucces
           setSaving(false);
           return;
         }
+        if (password.length < 8) {
+          setError('Password must be at least 8 characters.');
+          setSaving(false);
+          return;
+        }
         await stationPatrolUnitService.createOfficer({
           full_name: fullName.trim(),
-          email: email.trim(),
+          email: email.trim().toLowerCase(),
           mobile_number: mobileNumber.trim(),
           password,
-          badge_number: badgeNumber.trim(),
+          badge_number: badgeNumber.trim().toUpperCase(),
           patrol_unit_name: unitName.trim(),
           availability_status: status,
         });
@@ -92,7 +98,8 @@ const AddUnitModal: React.FC<AddUnitModalProps> = ({ officers, onClose, onSucces
         onClose();
       }
     } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || 'Failed to create patrol unit.';
+      const errData = err?.response?.data;
+      const msg = errData?.message || (errData?.errors ? Object.values(errData.errors).flat().join(' ') : err?.message || 'Failed to create patrol unit.');
       setError(msg);
     } finally {
       setSaving(false);
@@ -238,13 +245,23 @@ const AddUnitModal: React.FC<AddUnitModalProps> = ({ officers, onClose, onSucces
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Password *</label>
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={e => setPassword(e.target.value)}
-                      placeholder="Min 8 characters"
-                      className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={e => setPassword(e.target.value)}
+                        placeholder="Min 8 characters"
+                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 pr-8 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(s => !s)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <div>
@@ -300,6 +317,7 @@ const OfficerFormModal: React.FC<OfficerFormProps> = ({ editing, onClose, onSucc
     patrol_unit_name: editing?.unitName ?? '',
     availability_status: editing?.availabilityStatus ?? 'AVAILABLE',
   });
+  const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -310,6 +328,7 @@ const OfficerFormModal: React.FC<OfficerFormProps> = ({ editing, onClose, onSucc
     if (!form.full_name.trim()) e.full_name = 'Full name is required';
     if (!editing && !form.email.trim()) e.email = 'Email is required';
     if (!editing && (!form.password || form.password.length < 8)) e.password = 'Password must be at least 8 characters';
+    if (editing && form.password && form.password.length < 8) e.password = 'New password must be at least 8 characters';
     if (!form.badge_number.trim()) e.badge_number = 'Badge number is required';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -322,26 +341,28 @@ const OfficerFormModal: React.FC<OfficerFormProps> = ({ editing, onClose, onSucc
     try {
       if (editing) {
         const payload: Omit<UpdateOfficerPayload, 'police_station_id'> = {
-          full_name: form.full_name,
-          mobile_number: form.mobile_number,
-          badge_number: form.badge_number,
-          patrol_unit_name: form.patrol_unit_name,
+          full_name: form.full_name.trim(),
+          email: form.email.trim() ? form.email.trim().toLowerCase() : undefined,
+          password: form.password ? form.password : undefined,
+          mobile_number: form.mobile_number.trim(),
+          badge_number: form.badge_number.trim().toUpperCase(),
+          patrol_unit_name: form.patrol_unit_name.trim(),
           availability_status: form.availability_status,
         };
         await stationPatrolUnitService.updateOfficer(editing.id, payload);
-        onSuccess(`Patrol officer ${form.full_name} updated successfully.`);
+        onSuccess(`Patrol officer ${form.full_name.trim()} updated successfully.`);
       } else {
         const payload: Omit<CreateOfficerPayload, 'police_station_id'> = {
-          full_name: form.full_name,
-          email: form.email,
-          mobile_number: form.mobile_number,
+          full_name: form.full_name.trim(),
+          email: form.email.trim().toLowerCase(),
+          mobile_number: form.mobile_number.trim(),
           password: form.password,
-          badge_number: form.badge_number,
-          patrol_unit_name: form.patrol_unit_name,
+          badge_number: form.badge_number.trim().toUpperCase(),
+          patrol_unit_name: form.patrol_unit_name.trim(),
           availability_status: form.availability_status,
         };
         await stationPatrolUnitService.createOfficer(payload);
-        onSuccess(`Patrol officer ${form.full_name} registered successfully.`);
+        onSuccess(`Patrol officer ${form.full_name.trim()} registered successfully.`);
       }
       onClose();
     } catch (err: any) {
@@ -421,32 +442,44 @@ const OfficerFormModal: React.FC<OfficerFormProps> = ({ editing, onClose, onSucc
             </div>
           </div>
 
-          {!editing && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Email *</label>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                {editing ? 'Email' : 'Email *'}
+              </label>
+              <input
+                type="email"
+                value={form.email}
+                onChange={e => set('email', e.target.value)}
+                placeholder="officer@station.pnp.gov.ph"
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+              />
+              {errors.email && <p className="text-red-400 text-[11px] mt-1">{errors.email}</p>}
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+                {editing ? 'New Password (optional)' : 'Password *'}
+              </label>
+              <div className="relative">
                 <input
-                  type="email"
-                  value={form.email}
-                  onChange={e => set('email', e.target.value)}
-                  placeholder="officer@station.pnp.gov.ph"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
-                />
-                {errors.email && <p className="text-red-400 text-[11px] mt-1">{errors.email}</p>}
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Password *</label>
-                <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={form.password}
                   onChange={e => set('password', e.target.value)}
-                  placeholder="Min 8 characters"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  placeholder={editing ? 'Leave blank to keep current' : 'Min 8 characters'}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 pr-9 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
                 />
-                {errors.password && <p className="text-red-400 text-[11px] mt-1">{errors.password}</p>}
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(s => !s)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
+              {errors.password && <p className="text-red-400 text-[11px] mt-1">{errors.password}</p>}
             </div>
-          )}
+          </div>
 
           <div>
             <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Duty Status</label>

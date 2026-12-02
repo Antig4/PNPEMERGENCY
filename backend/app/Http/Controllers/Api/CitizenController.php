@@ -7,6 +7,7 @@ use App\Http\Resources\UserResource;
 use App\Http\Resources\IncidentResource;
 use App\Models\Incident;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class CitizenController extends Controller
 {
@@ -18,6 +19,39 @@ class CitizenController extends Controller
         return response()->json([
             'success' => true,
             'data' => new UserResource($request->user()),
+        ]);
+    }
+
+    /**
+     * Update authenticated citizen profile (full name, email, mobile contact, optional password).
+     */
+    public function updateProfile(Request $request)
+    {
+        $rawMobile = preg_replace('/[\s\-]+/', '', (string) $request->input('mobile_number', ''));
+        $request->merge(['mobile_number' => $rawMobile]);
+
+        $validated = $request->validate([
+            'full_name' => 'required|string|min:2|max:255',
+            'email' => 'required|string|email|max:255',
+            'mobile_number' => ['required', 'string', 'regex:/^(09|\+639)\d{9}$/'],
+            'password' => 'nullable|string|min:6|max:100',
+        ]);
+
+        $user = $request->user();
+
+        DB::transaction(function () use ($user, $validated) {
+            $user->full_name = trim($validated['full_name']);
+            $user->mobile_number = $validated['mobile_number'];
+            $user->updateLoginCredentials(
+                strtolower(trim($validated['email'])),
+                $validated['password'] ?? null
+            );
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Citizen profile updated successfully.',
+            'data' => new UserResource($user->fresh()),
         ]);
     }
 

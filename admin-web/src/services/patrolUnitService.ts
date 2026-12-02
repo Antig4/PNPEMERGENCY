@@ -39,6 +39,8 @@ export interface CreateOfficerPayload {
 
 export interface UpdateOfficerPayload {
   full_name?: string;
+  email?: string;
+  password?: string;
   mobile_number?: string;
   badge_number?: string;
   patrol_unit_name?: string;

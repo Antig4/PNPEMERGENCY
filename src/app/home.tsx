@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, ScrollView, RefreshControl, Alert } from 'react-native';
+import React, { useState, useCallback, useEffect } from 'react';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView, RefreshControl, Alert, Image, Linking, Platform } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Shield, User, History, ChevronRight, Sliders, AlertTriangle, XCircle } from 'lucide-react-native';
+import { Shield, User, History, ChevronDown, ChevronUp, Phone, Building2, MapPin, Sliders, XCircle } from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';
 import { useRoleGuard } from '../hooks/useRoleGuard';
 import { EmergencyButton } from '../components/EmergencyButton';
@@ -13,8 +13,67 @@ import { IncidentDetailsModal } from '../components/IncidentDetailsModal';
 import { ResponderCallModal } from '../components/ResponderCallModal';
 import { locationService } from '../services/locationService';
 import { incidentService } from '../services/incidentService';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { API_BASE_URL } from '../services/api';
+import { getStationLogoAsset } from '../utils/stationLogo';
 import { LocationCoordinates } from '../types/location';
 import { EmergencyCategory, Incident } from '../types/incident';
+
+interface LocalPoliceStation {
+  id: string;
+  name: string;
+  code: string;
+  address: string;
+  contactNumber: string;
+  logoUrl?: string | null;
+}
+
+const CACHED_STATIONS_KEY = 'cached_police_stations_v1';
+
+const BUTUAN_POLICE_STATIONS: LocalPoliceStation[] = [
+  {
+    id: 'bcps1',
+    name: 'BCPS1',
+    code: 'BCPO-PS1',
+    address: 'J.C Aquino Ave., cor A.D Curato St., Butuan City',
+    contactNumber: '09094177188',
+  },
+  {
+    id: 'bcps2',
+    name: 'BCPS2',
+    code: 'BCPO-PS2',
+    address: 'J. Satorre St. Brgy. Holy Redeemer, Butuan City',
+    contactNumber: '09985987295',
+  },
+  {
+    id: 'bcps3',
+    name: 'BCPS3',
+    code: 'BCPO-PS3',
+    address: 'Brgy. Bayanihan, Butuan City',
+    contactNumber: '09985987297',
+  },
+  {
+    id: 'bcps4',
+    name: 'BCPS4',
+    code: 'BCPO-PS4',
+    address: 'Brgy. Ampayon, Butuan City',
+    contactNumber: '09985987299',
+  },
+  {
+    id: 'bcps5',
+    name: 'BCPS5',
+    code: 'BCPO-PS5',
+    address: 'P-10 Brgy. San Mateo, Butuan City',
+    contactNumber: '09985987301',
+  },
+  {
+    id: 'bcps6',
+    name: 'BCPS6',
+    code: 'BCPO-PS6',
+    address: 'P-10 Brgy. Los Angeles, Butuan City',
+    contactNumber: '09641324263',
+  },
+];
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -35,16 +94,86 @@ export default function HomeScreen() {
   const [createdIncidentForCall, setCreatedIncidentForCall] = useState<Incident | null>(null);
   const [isSendingEmergency, setIsSendingEmergency] = useState<boolean>(false);
 
-  const [historyList, setHistoryList] = useState<Incident[]>([]);
+  const [isStationDropdownOpen, setIsStationDropdownOpen] = useState<boolean>(false);
+  const [policeStations, setPoliceStations] = useState<LocalPoliceStation[]>(BUTUAN_POLICE_STATIONS);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   // Tracks a recently-cancelled incident so we can show a dismissible notification
   const [cancelledNotice, setCancelledNotice] = useState<Incident | null>(null);
 
+  useEffect(() => {
+    AsyncStorage.getItem(CACHED_STATIONS_KEY).then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length === 6) {
+          setPoliceStations(parsed);
+        }
+      } catch (_) {}
+    }).catch(() => {});
+  }, []);
+
+  const syncStationDirectoryCache = useCallback(async () => {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(`${API_BASE_URL}/stations/directory`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!res.ok) return;
+      const json = await res.json();
+      const remoteList: any[] = json?.data;
+      if (!Array.isArray(remoteList) || remoteList.length === 0) return;
+
+      const merged = BUTUAN_POLICE_STATIONS.map((fallback) => {
+        const match = remoteList.find(
+          (r) => String(r.station_code || '').toUpperCase() === fallback.code
+        );
+        if (!match) return fallback;
+        return {
+          ...fallback,
+          name: match.station_name || fallback.name,
+          address: match.address || fallback.address,
+          contactNumber: match.contact_number || fallback.contactNumber,
+          logoUrl: match.logo_url || fallback.logoUrl || null,
+        };
+      });
+
+      setPoliceStations(merged);
+      await AsyncStorage.setItem(CACHED_STATIONS_KEY, JSON.stringify(merged));
+    } catch (_) {
+      // Offline or unreachable — keep locally available station contacts untouched
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       loadInitialState();
-    }, [])
+      void syncStationDirectoryCache();
+    }, [syncStationDirectoryCache])
   );
+
+  const handleCallPoliceStationNative = async (station: LocalPoliceStation) => {
+    const dialNumber = (station.contactNumber || '').replace(/[^+\d*#]/g, '');
+    if (!dialNumber) {
+      Alert.alert('No Telephone Number', `No verified contact number found for ${station.name}.`);
+      return;
+    }
+
+    const telUrl = `tel:${dialNumber}`;
+    try {
+      await Linking.openURL(telUrl);
+    } catch (err) {
+      console.warn(`[HomeScreen] Could not open native phone dialer for ${station.name}:`, err);
+      const msg = `Could not open the Phone app automatically. Please dial ${dialNumber} for ${station.name}.`;
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert(msg);
+      } else {
+        Alert.alert('Phone Dialer Unavailable', msg);
+      }
+    }
+  };
 
   const loadInitialState = async () => {
     await fetchGPSLocation();
@@ -52,18 +181,13 @@ export default function HomeScreen() {
 
     // If we got back a cancelled incident, surface the notice banner
     if (!active) {
-      // Check history for most recent cancelled item (top 1)
       try {
         const history = await incidentService.getIncidentHistory();
         const mostRecent = history[0];
         if (mostRecent && mostRecent.status === 'CANCELLED') {
           setCancelledNotice(mostRecent);
         }
-        setHistoryList(history.slice(0, 3));
       } catch (_) {}
-    } else {
-      const history = await incidentService.getIncidentHistory();
-      setHistoryList(history.slice(0, 3));
     }
   };
 
@@ -294,30 +418,63 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        {/* Recent History Quick Section */}
-        <View style={styles.historySection}>
-          <View style={styles.historySectionHeader}>
-            <Text style={styles.historySectionTitle}>Recent Incident History</Text>
-            <TouchableOpacity
-              style={styles.viewAllBtn}
-              onPress={() => router.push('/history')}
-            >
-              <Text style={styles.viewAllText}>View All</Text>
-              <ChevronRight color="#60A5FA" size={16} />
-            </TouchableOpacity>
-          </View>
+        {/* Call a Police Station Expandable Directory */}
+        <View style={styles.stationDirectorySection}>
+          <TouchableOpacity
+            style={styles.stationDropdownTrigger}
+            onPress={() => setIsStationDropdownOpen((prev) => !prev)}
+            activeOpacity={0.8}
+          >
+            <View style={styles.stationTriggerLeft}>
+              <View style={styles.stationTriggerIcon}>
+                <Building2 color="#60A5FA" size={20} />
+              </View>
+              <View>
+                <Text style={styles.stationDropdownTitle}>Call a Police Station</Text>
+                <Text style={styles.stationDropdownSub}>Tap to choose from 6 BCPO stations</Text>
+              </View>
+            </View>
+            {isStationDropdownOpen ? (
+              <ChevronUp color="#94A3B8" size={20} />
+            ) : (
+              <ChevronDown color="#94A3B8" size={20} />
+            )}
+          </TouchableOpacity>
 
-          {historyList.length > 0 ? (
-            historyList.map(item => (
-              <IncidentCard
-                key={item.id}
-                incident={item}
-                onPress={() => router.push(`/incident/${item.id}`)}
-              />
-            ))
-          ) : (
-            <View style={styles.emptyHistoryCard}>
-              <Text style={styles.emptyHistoryText}>No emergency incidents reported yet.</Text>
+          {isStationDropdownOpen && (
+            <View style={styles.stationList}>
+              {policeStations.map((station) => (
+                <View key={station.id} style={styles.stationCard}>
+                  <View style={styles.stationLogoWrap}>
+                    <Image
+                      source={getStationLogoAsset(station.code, station.name, station.logoUrl)}
+                      style={styles.stationLogoImg}
+                      resizeMode="contain"
+                    />
+                  </View>
+
+                  <View style={styles.stationInfo}>
+                    <Text style={styles.stationNameText}>{station.name}</Text>
+                    <View style={styles.stationMetaRow}>
+                      <MapPin color="#64748B" size={12} />
+                      <Text style={styles.stationAddressText} numberOfLines={2}>
+                        {station.address}
+                      </Text>
+                    </View>
+                    <Text style={styles.stationPhoneText}>{station.contactNumber}</Text>
+                  </View>
+
+                  {/* Native Android Phone Dialer (Intent ACTION_DIAL via tel: — works offline using cellular SIM) */}
+                  <TouchableOpacity
+                    style={styles.stationCallBtn}
+                    onPress={() => void handleCallPoliceStationNative(station)}
+                    activeOpacity={0.75}
+                    accessibilityLabel={`Call ${station.name} at ${station.contactNumber}`}
+                  >
+                    <Phone color="#FFFFFF" size={16} />
+                  </TouchableOpacity>
+                </View>
+              ))}
             </View>
           )}
         </View>
@@ -469,41 +626,112 @@ const styles = StyleSheet.create({
     marginTop: 4,
     lineHeight: 17,
   },
-  historySection: {
+  stationDirectorySection: {
     marginHorizontal: 16,
     marginTop: 16,
   },
-  historySectionHeader: {
+  stationDropdownTrigger: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  historySectionTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  viewAllBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  viewAllText: {
-    color: '#60A5FA',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  emptyHistoryCard: {
     backgroundColor: '#1E293B',
-    padding: 20,
-    borderRadius: 12,
-    alignItems: 'center',
+    borderRadius: 14,
+    padding: 14,
     borderWidth: 1,
     borderColor: '#334155',
   },
-  emptyHistoryText: {
-    color: '#64748B',
-    fontSize: 13,
+  stationTriggerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  stationTriggerIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#1D4ED8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stationDropdownTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  stationDropdownSub: {
+    color: '#94A3B8',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  stationList: {
+    marginTop: 10,
+    gap: 10,
+  },
+  stationCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1E293B',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#334155',
+    gap: 12,
+  },
+  stationLogoWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#334155',
+    padding: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stationLogoImg: {
+    width: '100%',
+    height: '100%',
+  },
+  stationInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  stationNameText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  stationMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 4,
+    marginTop: 1,
+  },
+  stationAddressText: {
+    color: '#94A3B8',
+    fontSize: 11,
+    lineHeight: 15,
+    flex: 1,
+  },
+  stationPhoneText: {
+    color: '#60A5FA',
+    fontSize: 11,
+    fontWeight: '700',
+    fontFamily: 'monospace',
+    marginTop: 2,
+  },
+  stationCallBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#16A34A',
+    borderWidth: 1,
+    borderColor: '#22C55E',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelledNoticeBanner: {
     marginHorizontal: 16,

@@ -1,18 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Alert, Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, CheckCircle2, Phone, Shield, Building2, Home, RefreshCw, Eye } from 'lucide-react-native';
+import { useAuth } from '../../context/AuthContext';
 import { incidentService } from '../../services/incidentService';
+import { callBridgeService } from '../../services/callBridgeService';
 import { EmergencyCallModal, CallRole } from '../../components/EmergencyCallModal';
 import { Incident } from '../../types/incident';
 
 export default function IncidentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { user } = useAuth();
 
   const [incident, setIncident] = useState<Incident | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isCheckingPatrol, setIsCheckingPatrol] = useState<boolean>(false);
   const [showStatusTimeline, setShowStatusTimeline] = useState<boolean>(false);
 
   // Reusable call modal state
@@ -22,6 +26,23 @@ export default function IncidentDetailScreen() {
   useEffect(() => {
     fetchIncidentDetails();
   }, [id]);
+
+  // Periodically refresh active report so station-dispatched patrol assignment updates automatically
+  useEffect(() => {
+    if (!id) return;
+    if (incident && ['RESOLVED', 'CANCELLED'].includes(incident.status)) return;
+
+    const timer = setInterval(async () => {
+      try {
+        const fresh = await incidentService.getIncidentById(id);
+        if (fresh) {
+          setIncident(fresh);
+        }
+      } catch (_) {}
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [id, incident?.status]);
 
   const fetchIncidentDetails = async () => {
     if (!id) return;
@@ -41,15 +62,64 @@ export default function IncidentDetailScreen() {
   const handleCallStation = () => {
     const stationName = incident?.assignedStationName || 'Butuan City Police Station 1';
     const stationPhone = incident?.responderContactNumber || '085-341-2111';
+    const callerName = user?.fullName || incident?.citizenName || 'Citizen Informant';
+    const callerPhone = user?.mobileNumber || incident?.contactNumber || stationPhone;
     setCallTarget({ name: stationName, number: stationPhone, role: 'STATION' });
     setCallModalVisible(true);
+    callBridgeService.startCall(
+      callerName,
+      callerPhone,
+      'STATION',
+      'CITIZEN',
+      incident?.id ? String(incident.id) : undefined
+    );
   };
 
-  const handleCallPatrol = () => {
-    const patrolName = incident?.assignedPatrolName || 'Nearest Patrol Unit';
-    const patrolPhone = incident?.assignedPatrolMobile || '09171234567';
+  const handleCallPatrol = async () => {
+    if (!incident || isCheckingPatrol) return;
+
+    setIsCheckingPatrol(true);
+    let latest: Incident = incident;
+    try {
+      if (id) {
+        const fresh = await incidentService.getIncidentById(id);
+        if (fresh) {
+          latest = fresh;
+          setIncident(fresh);
+        }
+      }
+    } catch (_) {
+    } finally {
+      setIsCheckingPatrol(false);
+    }
+
+    if (!latest.assignedPatrolId) {
+      const msg =
+        'No patrol officer has been assigned to this report yet. Once the station dispatches a unit, you can call the assigned patrol officer directly.';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.alert(msg);
+      } else {
+        Alert.alert('No Assigned Patroler Yet', msg);
+      }
+      return;
+    }
+
+    const patrolName = latest.assignedPatrolName || latest.responderName || 'Assigned Patrol Unit';
+    const patrolPhone = latest.assignedPatrolMobile || latest.responderContactNumber || '09181112222';
+    const callerName = user?.fullName || latest.citizenName || 'Citizen Informant';
+    const callerPhone = user?.mobileNumber || latest.contactNumber || patrolPhone;
+
     setCallTarget({ name: patrolName, number: patrolPhone, role: 'PATROL' });
     setCallModalVisible(true);
+
+    callBridgeService.startCall(
+      callerName,
+      callerPhone,
+      'PATROL',
+      'CITIZEN',
+      String(latest.id),
+      String(latest.assignedPatrolId)
+    );
   };
 
   if (isLoading || !incident) {
@@ -143,6 +213,24 @@ export default function IncidentDetailScreen() {
             <Eye color="#38BDF8" size={18} />
             <Text style={styles.btnStatusText}>
               {showStatusTimeline ? 'HIDE REPORT STATUS' : 'VIEW REPORT STATUS'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.btnCallPatrol,
+              !incident.assignedPatrolId && { opacity: 0.72 },
+            ]}
+            onPress={handleCallPatrol}
+            disabled={isCheckingPatrol}
+          >
+            {isCheckingPatrol ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Phone color="#FFFFFF" size={18} />
+            )}
+            <Text style={styles.btnCallPatrolText}>
+              {isCheckingPatrol ? 'CONNECTING...' : 'CALL PATROLER'}
             </Text>
           </TouchableOpacity>
 

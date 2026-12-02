@@ -3,24 +3,55 @@ import { StyleSheet, Text, View, Modal, TouchableOpacity, Platform } from 'react
 import { Phone, PhoneOff, PhoneCall, Mic, MicOff, ShieldAlert, User } from 'lucide-react-native';
 import { callBridgeService, CallBridgeEvent } from '../../services/callBridgeService';
 import { realtimeVoiceService } from '../../services/realtimeVoiceService';
+import { usePatrolAuth } from '../../context/PatrolAuthContext';
 
 export const IncomingCallModal: React.FC = () => {
+  const { officer, activeAssignment, incomingAlert } = usePatrolAuth();
+  const officerRef = useRef(officer);
+  const activeAssignmentRef = useRef(activeAssignment);
+  const incomingAlertRef = useRef(incomingAlert);
+  officerRef.current = officer;
+  activeAssignmentRef.current = activeAssignment;
+  incomingAlertRef.current = incomingAlert;
+
   const [incomingCall, setIncomingCall] = useState<CallBridgeEvent | null>(null);
   const incomingCallRef = useRef<CallBridgeEvent | null>(null);
   const [callState, setCallState] = useState<'RINGING' | 'CONNECTED' | 'IDLE'>('IDLE');
   const [durationSecs, setDurationSecs] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [voiceTransport, setVoiceTransport] = useState<'agora' | 'chunks' | null>(null);
+
+  const isForThisOfficer = (evt: CallBridgeEvent): boolean => {
+    const currentOfficer = officerRef.current;
+    if (!currentOfficer?.id) return false;
+    if (evt.targetPatrolId) {
+      return String(currentOfficer.id) === String(evt.targetPatrolId);
+    }
+    if (evt.incidentId) {
+      const activeId = activeAssignmentRef.current?.id;
+      const alertIncId = (incomingAlertRef.current as any)?.incidentId;
+      return (
+        (Boolean(activeId) && String(activeId) === String(evt.incidentId)) ||
+        (Boolean(alertIncId) && String(alertIncId) === String(evt.incidentId))
+      );
+    }
+    return true;
+  };
 
   useEffect(() => {
     const unsubscribe = callBridgeService.subscribe((evt: CallBridgeEvent) => {
-      // Check if call is for PATROL and initiated by CITIZEN
+      // Check if call is for this specific PATROL officer and initiated by CITIZEN
       if (evt.status === 'RINGING' && evt.role === 'PATROL' && evt.initiatorRole === 'CITIZEN') {
+        if (!isForThisOfficer(evt)) return;
         incomingCallRef.current = evt;
         setIncomingCall(evt);
         setCallState('RINGING');
         setDurationSecs(0);
         setIsMuted(false);
-      } else if (evt.status === 'CONNECTED' && (incomingCallRef.current || (evt.role === 'PATROL' && evt.initiatorRole === 'CITIZEN'))) {
+      } else if (
+        evt.status === 'CONNECTED' &&
+        (incomingCallRef.current || (evt.role === 'PATROL' && evt.initiatorRole === 'CITIZEN' && isForThisOfficer(evt)))
+      ) {
         if (!incomingCallRef.current) {
           incomingCallRef.current = evt;
           setIncomingCall(evt);
@@ -39,9 +70,14 @@ export const IncomingCallModal: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (callState !== 'CONNECTED') return;
+    if (callState !== 'CONNECTED') {
+      setVoiceTransport(null);
+      return;
+    }
+    setVoiceTransport(realtimeVoiceService.getActiveTransport());
     const interval = setInterval(() => {
       setDurationSecs((prev) => prev + 1);
+      setVoiceTransport(realtimeVoiceService.getActiveTransport());
     }, 1000);
     return () => clearInterval(interval);
   }, [callState]);
@@ -110,7 +146,9 @@ export const IncomingCallModal: React.FC = () => {
 
             <Text style={styles.subText}>
               {callState === 'CONNECTED'
-                ? 'Two-way secure audio connection active between patrol and citizen informant.'
+                ? voiceTransport === 'agora'
+                  ? '● Agora RTC real-time two-way audio active between patrol and citizen informant.'
+                  : 'Two-way secure audio connection active between patrol and citizen informant.'
                 : 'Citizen is requesting immediate direct contact for this emergency.'}
             </Text>
 

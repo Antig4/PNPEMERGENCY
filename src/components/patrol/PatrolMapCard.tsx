@@ -71,13 +71,18 @@ export const PatrolMapCard: React.FC<PatrolMapCardProps> = ({
   const [zoom, setZoom] = useState<number>(15);
   const screenWidth = Dimensions.get('window').width - 32;
 
+  const safeIncidentLat = Number(incidentLat);
+  const safeIncidentLng = Number(incidentLng);
+  const safeOfficerLat = officerLat !== undefined && officerLat !== null ? Number(officerLat) : undefined;
+  const safeOfficerLng = officerLng !== undefined && officerLng !== null ? Number(officerLng) : undefined;
+
   // Effective patrol location: when on scene, snap directly to incident coords
-  const effectiveOfficerLat = isOnScene ? incidentLat : (officerLat ?? incidentLat - 0.003);
-  const effectiveOfficerLng = isOnScene ? incidentLng : (officerLng ?? incidentLng - 0.003);
+  const effectiveOfficerLat = isOnScene ? safeIncidentLat : (safeOfficerLat ?? safeIncidentLat - 0.003);
+  const effectiveOfficerLng = isOnScene ? safeIncidentLng : (safeOfficerLng ?? safeIncidentLng - 0.003);
 
   // Map center
-  const centerLat = isOnScene ? incidentLat : (effectiveOfficerLat + incidentLat) / 2;
-  const centerLng = isOnScene ? incidentLng : (effectiveOfficerLng + incidentLng) / 2;
+  const centerLat = isOnScene ? safeIncidentLat : (effectiveOfficerLat + safeIncidentLat) / 2;
+  const centerLng = isOnScene ? safeIncidentLng : (effectiveOfficerLng + safeIncidentLng) / 2;
 
   // Calculate 3x3 tile grid
   const tiles = useMemo(() => {
@@ -92,7 +97,7 @@ export const PatrolMapCard: React.FC<PatrolMapCardProps> = ({
         const ty = centerTileY + dy;
         tileList.push({
           key: `${zoom}-${tx}-${ty}`,
-          url: `https://a.basemaps.cartocdn.com/rastertiles/voyager/${zoom}/${tx}/${ty}.png`,
+          url: `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${zoom}/${ty}/${tx}`,
           pixelX: (tx - centerPoint.x) * TILE_SIZE + screenWidth / 2,
           pixelY: (ty - centerPoint.y) * TILE_SIZE + MAP_HEIGHT / 2,
         });

@@ -11,6 +11,7 @@ import {
   Platform,
   Modal,
   TextInput,
+  Alert,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -40,6 +41,11 @@ import { realtimeVoiceService } from '../../../services/realtimeVoiceService';
 import { formatDateTime, formatCoordinates } from '../../../utils/formatters';
 import { handleSafeBack } from '../../../utils/navigation';
 import { Incident } from '../../../types/incident';
+import {
+  isLocalDeviceUri,
+  isViewableRemoteEvidenceUri,
+  resolveMobileEvidenceUrl,
+} from '../../../utils/evidence';
 
 // Inline outgoing call UI shown on the patrol officer's side
 function OutgoingCallOverlay({
@@ -202,6 +208,8 @@ export default function PatrolIncidentDetailScreen() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [evidenceImageError, setEvidenceImageError] = useState<boolean>(false);
+  const [showEvidencePreview, setShowEvidencePreview] = useState<boolean>(false);
 
   // Calling modal state
   const [showCallModal, setShowCallModal] = useState<boolean>(false);
@@ -220,6 +228,7 @@ export default function PatrolIncidentDetailScreen() {
     if (!id) return;
     setIsLoading(true);
     setErrorMessage(null);
+    setEvidenceImageError(false);
     try {
       let inc = await patrolIncidentService.getIncidentById(id);
       if (!inc) {
@@ -357,9 +366,46 @@ export default function PatrolIncidentDetailScreen() {
   const isOnScene = incident.status === 'ON_SCENE';
   const isResolved = incident.status === 'RESOLVED';
 
-  const citizenName = incident.citizenName || 'Registered Citizen';
-  const citizenPhone = incident.contactNumber || incident.citizenMobile || '09171234567';
+  const isPhoneReport = incident.callMethod === 'PHONE_CALL';
+  const citizenName = isPhoneReport
+    ? (incident.callerName || incident.citizenName || 'Phone Caller (No Name Provided)')
+    : (incident.citizenName || 'Registered Citizen');
+  const citizenPhone = isPhoneReport
+    ? (incident.callerPhone || incident.contactNumber || incident.citizenMobile || '')
+    : (incident.contactNumber || incident.citizenMobile || '09171234567');
   const refNumber = incident.referenceNumber || `INC-${String(incident.id).padStart(6, '0')}`;
+
+  const handleCallCitizen = async () => {
+    if (isPhoneReport) {
+      const dialNumber = (citizenPhone || '').replace(/[^+\d*#]/g, '');
+      if (!dialNumber) {
+        Alert.alert('No Phone Number', 'No caller phone number was recorded for this cellular phone report.');
+        return;
+      }
+
+      const telUrl = `tel:${dialNumber}`;
+      try {
+        await Linking.openURL(telUrl);
+      } catch {
+        Alert.alert(
+          'Unable to Open Phone Dialer',
+          `Dial ${dialNumber} using your mobile phone app (cellular signal and load/promo required).`
+        );
+      }
+      return;
+    }
+
+    if (!showCallModal) {
+      callBridgeService.startCall(
+        officer?.patrol_unit_name || 'Mobile Patrol Unit 1',
+        citizenPhone || '09171234567',
+        'CITIZEN',
+        'PATROL_OFFICER',
+        incident.id
+      );
+      setShowCallModal(true);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -461,24 +507,18 @@ export default function PatrolIncidentDetailScreen() {
           </View>
 
           <View style={styles.infoRowNoBorder}>
-            <View>
-              <Text style={styles.infoLabel}>Citizen Informant</Text>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={styles.infoLabel}>{isPhoneReport ? 'Caller Informant' : 'Citizen Informant'}</Text>
               <Text style={styles.citizenNameText}>{citizenName}</Text>
+              {isPhoneReport ? (
+                <Text style={styles.callerPhoneSubtext}>
+                  {citizenPhone || 'No phone number provided'}
+                </Text>
+              ) : null}
             </View>
             <TouchableOpacity
               style={styles.contactBtn}
-              onPress={() => {
-                if (!showCallModal) {
-                  callBridgeService.startCall(
-                    officer?.patrol_unit_name || 'Mobile Patrol Unit 1',
-                    citizenPhone || '09171234567',
-                    'CITIZEN',
-                    'PATROL_OFFICER',
-                    incident.id
-                  );
-                  setShowCallModal(true);
-                }
-              }}
+              onPress={handleCallCitizen}
             >
               <Phone color="#FFFFFF" size={14} />
               <Text style={styles.contactBtnText}>CALL CITIZEN</Text>
@@ -486,23 +526,190 @@ export default function PatrolIncidentDetailScreen() {
           </View>
         </View>
 
-        {/* Citizen Evidence Section */}
-        {(incident.description || (incident.attachments && incident.attachments.length > 0)) && (
-          <View style={styles.evidenceCard}>
-            <Text style={styles.evidenceTitle}>EVIDENCE & CITIZEN NOTES</Text>
+        {/* Citizen Evidence / Incident Detail Section */}
+        {(() => {
+          const photoUri = resolveMobileEvidenceUrl(
+            incident.photoUrl || incident.attachments?.find((att) => att.type === 'image')?.uri
+          );
+          const videoUri = resolveMobileEvidenceUrl(
+            incident.videoUrl || incident.attachments?.find((att) => att.type === 'video')?.uri
+          );
+          const hasEvidenceContent = Boolean(incident.description || incident.locationDetails || photoUri || videoUri);
+          if (!hasEvidenceContent) return null;
 
-            {incident.description && (
-              <Text style={styles.descriptionText}>"{incident.description}"</Text>
-            )}
+          const canRenderPhoto = isViewableRemoteEvidenceUri(photoUri) && !evidenceImageError;
+          const canOpenVideo = isViewableRemoteEvidenceUri(videoUri);
 
-            {incident.attachments && incident.attachments.length > 0 && (
-              <View style={styles.mediaContainer}>
-                <Text style={styles.mediaLabel}>ATTACHED MEDIA EVIDENCE:</Text>
-                <Image source={{ uri: incident.attachments[0].uri }} style={styles.evidenceImage} />
-              </View>
-            )}
-          </View>
-        )}
+          return (
+            <View style={styles.evidenceCard}>
+              <Text style={styles.evidenceTitle}>
+                {isPhoneReport ? 'INCIDENT DETAIL' : 'EVIDENCE & CITIZEN NOTES'}
+              </Text>
+
+              {isPhoneReport && incident.locationDetails ? (
+                <Text style={styles.locationDetailsSubtext}>{incident.locationDetails}</Text>
+              ) : null}
+
+              {incident.description ? (
+                <Text style={styles.descriptionText}>"{incident.description}"</Text>
+              ) : null}
+
+              {photoUri ? (
+                <View style={styles.mediaContainer}>
+                  <Text style={styles.mediaLabel}>ATTACHED PHOTO EVIDENCE:</Text>
+                  {canRenderPhoto ? (
+                    <TouchableOpacity
+                      activeOpacity={0.9}
+                      onPress={() => setShowEvidencePreview(true)}
+                      style={{
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        borderWidth: 1,
+                        borderColor: '#334155',
+                        backgroundColor: '#0F172A',
+                      }}
+                    >
+                      <Image
+                        source={{ uri: photoUri }}
+                        style={styles.evidenceImage}
+                        resizeMode="cover"
+                        onError={() => setEvidenceImageError(true)}
+                      />
+                      <View
+                        style={{
+                          paddingVertical: 6,
+                          paddingHorizontal: 10,
+                          backgroundColor: '#1E293B',
+                          borderTopWidth: 1,
+                          borderTopColor: '#334155',
+                          flexDirection: 'row',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '600' }}>
+                          Citizen Evidence Photo
+                        </Text>
+                        <Text style={{ color: '#60A5FA', fontSize: 11, fontWeight: '700' }}>
+                          TAP TO VIEW
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  ) : (
+                    <View
+                      style={{
+                        padding: 14,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: '#475569',
+                        backgroundColor: '#0F172A',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <AlertTriangle color="#F59E0B" size={20} />
+                      <Text
+                        style={{
+                          color: '#CBD5E1',
+                          fontSize: 12,
+                          fontWeight: '600',
+                          marginTop: 6,
+                          textAlign: 'center',
+                        }}
+                      >
+                        Evidence photo unavailable on this device
+                      </Text>
+                      <Text
+                        style={{
+                          color: '#64748B',
+                          fontSize: 11,
+                          marginTop: 2,
+                          textAlign: 'center',
+                        }}
+                      >
+                        {isLocalDeviceUri(photoUri)
+                          ? 'Captured before server upload sync on reporter device.'
+                          : 'Could not download evidence image from server.'}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              ) : null}
+
+              {videoUri ? (
+                <View style={styles.mediaContainer}>
+                  <Text style={styles.mediaLabel}>ATTACHED VIDEO EVIDENCE:</Text>
+                  {canOpenVideo ? (
+                    <TouchableOpacity
+                      onPress={() => Linking.openURL(videoUri)}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: '#1E40AF',
+                        backgroundColor: '#0F172A',
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text style={{ color: '#E2E8F0', fontSize: 12, fontWeight: '600' }}>
+                        Citizen Video Evidence Ready
+                      </Text>
+                      <Text style={{ color: '#60A5FA', fontSize: 12, fontWeight: '700' }}>
+                        OPEN VIDEO
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={{ color: '#94A3B8', fontSize: 12 }}>
+                      Video attachment recorded on citizen device (unavailable remotely).
+                    </Text>
+                  )}
+                </View>
+              ) : null}
+
+              <Modal
+                visible={showEvidencePreview && canRenderPhoto}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setShowEvidencePreview(false)}
+              >
+                <View
+                  style={{
+                    flex: 1,
+                    backgroundColor: 'rgba(2, 6, 23, 0.94)',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    padding: 16,
+                  }}
+                >
+                  <TouchableOpacity
+                    onPress={() => setShowEvidencePreview(false)}
+                    style={{
+                      position: 'absolute',
+                      top: 48,
+                      right: 20,
+                      zIndex: 10,
+                      backgroundColor: '#1E293B',
+                      borderRadius: 20,
+                      padding: 10,
+                      borderWidth: 1,
+                      borderColor: '#334155',
+                    }}
+                  >
+                    <X color="#F8FAFC" size={22} />
+                  </TouchableOpacity>
+                  {photoUri ? (
+                    <Image
+                      source={{ uri: photoUri }}
+                      style={{ width: '100%', height: '75%' }}
+                      resizeMode="contain"
+                    />
+                  ) : null}
+                </View>
+              </Modal>
+            </View>
+          );
+        })()}
 
         {/* Sequential Officer Action Controls */}
         {!isResolved && (
@@ -801,6 +1008,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     marginTop: 2,
+  },
+  callerPhoneSubtext: {
+    color: '#38BDF8',
+    fontSize: 12,
+    fontWeight: '700',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    marginTop: 2,
+  },
+  locationDetailsSubtext: {
+    color: '#93C5FD',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 8,
   },
   contactBtn: {
     flexDirection: 'row',

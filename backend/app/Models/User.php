@@ -8,6 +8,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Validation\ValidationException;
 
 class User extends Authenticatable
 {
@@ -83,5 +84,36 @@ class User extends Authenticatable
     public function statusHistoryEntries(): HasMany
     {
         return $this->hasMany(IncidentStatusHistory::class, 'changed_by_user_id');
+    }
+
+    /**
+     * Update this user's login Email/Username and optional Password cleanly.
+     */
+    public function updateLoginCredentials(string $identifier, ?string $newPassword = null): void
+    {
+        $normalized = trim($identifier);
+        if ($normalized === '') {
+            throw ValidationException::withMessages([
+                'email' => ['Email / Username is required.'],
+            ]);
+        }
+
+        $exists = self::whereRaw('LOWER(TRIM(email)) = ?', [strtolower($normalized)])
+            ->where('id', '!=', $this->id)
+            ->exists();
+
+        if ($exists) {
+            throw ValidationException::withMessages([
+                'email' => ['This Email / Username is already used by another account.'],
+            ]);
+        }
+
+        $this->email = $normalized;
+
+        if ($newPassword !== null && trim($newPassword) !== '') {
+            $this->password = trim($newPassword);
+        }
+
+        $this->save();
     }
 }

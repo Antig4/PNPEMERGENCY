@@ -51,6 +51,7 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [duration, setDuration] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [voiceTransport, setVoiceTransport] = useState<'agora' | 'chunks' | null>(null);
   const hasInitialized = useRef(false);
 
   // Initialize call state ONCE when modal becomes visible
@@ -67,6 +68,8 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
     }
     if (!visible) {
       hasInitialized.current = false;
+      setIsMuted(false);
+      setVoiceTransport(null);
       setCallState('CALLING');
       setIsMinimized(false);
       setDuration(0);
@@ -93,8 +96,10 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
   useEffect(() => {
     let timer: any;
     if (visible && callState === 'CONNECTED') {
+      setVoiceTransport(realtimeVoiceService.getActiveTransport());
       timer = setInterval(() => {
         setDuration((prev) => prev + 1);
+        setVoiceTransport(realtimeVoiceService.getActiveTransport());
       }, 1000);
     }
     return () => {
@@ -159,7 +164,7 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
   }
 
   return (
-    <Modal visible={visible} animationType="fade" transparent={true} onRequestClose={onClose}>
+    <Modal visible={visible} animationType="fade" transparent={true} onRequestClose={handleEndCall}>
       <View style={styles.overlay}>
         <View style={styles.fullCallScreen}>
           {/* Header & Minimize Control */}
@@ -237,6 +242,21 @@ export const EmergencyCallModal: React.FC<EmergencyCallModalProps> = ({
               <Text style={styles.targetNumber}>{phoneNumber || '09985987292'}</Text>
 
               <Text style={styles.timerDisplay}>{formatSecs(duration)}</Text>
+              {callState === 'CONNECTED' && (
+                <Text
+                  style={{
+                    color: voiceTransport === 'agora' ? '#34D399' : '#94A3B8',
+                    fontSize: 11,
+                    fontWeight: '800',
+                    letterSpacing: 0.8,
+                    marginBottom: 8,
+                  }}
+                >
+                  {voiceTransport === 'agora'
+                    ? '● AGORA RTC LIVE VOICE'
+                    : '● ENCRYPTED VOICE BRIDGE ACTIVE'}
+                </Text>
+              )}
 
               <View style={[styles.phoneIconPulse, role === 'STATION' && { padding: 8 }]}>
                 {role === 'STATION' ? (

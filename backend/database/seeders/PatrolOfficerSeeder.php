@@ -17,6 +17,7 @@ class PatrolOfficerSeeder extends Seeder
         $station3 = PoliceStation::where('station_code', 'BCPO-PS3')->first();
         $station4 = PoliceStation::where('station_code', 'BCPO-PS4')->first();
         $station5 = PoliceStation::where('station_code', 'BCPO-PS5')->first();
+        $station6 = PoliceStation::where('station_code', 'BCPO-PS6')->first();
         $stationHQ = PoliceStation::where('station_code', 'BCPO-HQ')->first();
 
         // 1. Citizen Demo Account
@@ -156,6 +157,20 @@ class PatrolOfficerSeeder extends Seeder
                     'role' => User::ROLE_STATION_USER,
                     'status' => User::STATUS_ACTIVE,
                     'police_station_id' => $station5->id,
+                ]
+            );
+        }
+
+        if ($station6) {
+            User::updateOrCreate(
+                ['email' => 'station6@emergencylink.ph'],
+                [
+                    'full_name' => 'Station 6 Desk Officer',
+                    'mobile_number' => '09641324263',
+                    'password' => Hash::make('stationpass123'),
+                    'role' => User::ROLE_STATION_USER,
+                    'status' => User::STATUS_ACTIVE,
+                    'police_station_id' => $station6->id,
                 ]
             );
         }

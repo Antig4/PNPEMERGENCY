@@ -1,10 +1,31 @@
+import { API_BASE_URL } from '../services/api';
+
 /**
  * PNP EmergencyLink — Mobile Station Insignia & Logo Resolver
  *
- * Maps official station codes & names to local bundled image assets.
+ * Prioritizes custom uploaded station logos when present, falling back to
+ * local bundled image assets so logos work offline as well.
  */
 
-export function getStationLogoAsset(stationCode?: string, stationName?: string) {
+const CUSTOM_LOGO_REGEX = /(?:^|\/)(?:api\/station-logos|storage\/stations\/custom)\/([^/?#]+)/i;
+
+export function getStationLogoAsset(
+  stationCode?: string,
+  stationName?: string,
+  customLogoUrl?: string | null
+) {
+  if (customLogoUrl) {
+    const trimmed = customLogoUrl.trim();
+    const match = trimmed.match(CUSTOM_LOGO_REGEX);
+    if (match) {
+      const apiOrigin = API_BASE_URL.replace(/\/api\/?$/i, '').replace(/\/+$/, '');
+      return { uri: `${apiOrigin}/api/station-logos/${match[1]}` };
+    }
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+      return { uri: trimmed };
+    }
+  }
+
   const code = (stationCode || '').toUpperCase().trim();
   const name = (stationName || '').toUpperCase().trim();
 
@@ -26,7 +47,9 @@ export function getStationLogoAsset(stationCode?: string, stationName?: string) 
   if (code.includes('PS5') || name.includes('BCPS5') || name.includes('STATION 5') || name.includes('STATION-5') || name.includes('SAN MATEO')) {
     return require('../../assets/images/stations/bcps5.png');
   }
+  if (code.includes('PS6') || name.includes('BCPS6') || name.includes('STATION 6') || name.includes('STATION-6') || name.includes('LOS ANGELES')) {
+    return require('../../assets/images/stations/bcps6.png');
+  }
 
   return require('../../assets/images/stations/command-center.png');
 }
-

@@ -15,10 +15,14 @@ import {
   XCircle,
   ShieldCheck,
   Send,
-  Trash2,
+  Archive,
 } from 'lucide-react';
 import { ReassignModal } from './ReassignModal';
 import { RequestAssistanceModal } from './RequestAssistanceModal';
+import { ArchiveConfirmModal } from './ArchiveConfirmModal';
+import { CallMethodBadge } from './CallMethodBadge';
+import { SafeEvidenceImage, SafeEvidenceVideo } from './SafeEvidenceMedia';
+import { isViewableWebEvidenceUrl } from '../utils/evidence';
 
 interface IncidentDetailModalProps {
   incident: Incident | null;
@@ -117,7 +121,7 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
       onRefresh();
       onClose();
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete incident.');
+      alert(err?.message || 'Failed to archive incident.');
     } finally {
       setIsProcessing(false);
     }
@@ -134,13 +138,17 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                 <ShieldAlert className="w-6 h-6" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-lg font-black text-white">{incident.referenceNumber}</h3>
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-500/20 text-blue-400 border border-blue-500/30">
                     {incident.status}
                   </span>
+                  <CallMethodBadge method={incident.callMethod} />
                 </div>
-                <p className="text-xs text-slate-400 font-medium">{incident.emergencyType}</p>
+                <p className="text-xs text-slate-400 font-medium">
+                  {incident.emergencyType}
+                  {incident.locationDetails ? ` • ${incident.locationDetails}` : ''}
+                </p>
               </div>
             </div>
             <button onClick={onClose} className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
@@ -244,7 +252,12 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                       className="group cursor-pointer bg-slate-900 border border-slate-700 hover:border-emerald-500/50 rounded-xl p-3 space-y-2 transition-all"
                     >
                       <div className="relative aspect-video bg-slate-950 rounded-lg overflow-hidden flex items-center justify-center">
-                        <img src={incident.photoUrl} alt="Photo Evidence" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                        <SafeEvidenceImage
+                          compact
+                          src={incident.photoUrl}
+                          alt="Photo Evidence"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        />
                         <span className="absolute top-2 left-2 bg-slate-950/80 text-emerald-400 font-extrabold text-[9px] px-2 py-0.5 rounded border border-emerald-500/30">
                           PHOTO
                         </span>
@@ -264,12 +277,14 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                       className="group cursor-pointer bg-slate-900 border border-slate-700 hover:border-purple-500/50 rounded-xl p-3 space-y-2 transition-all"
                     >
                       <div className="relative aspect-video bg-slate-950 rounded-lg overflow-hidden flex items-center justify-center">
-                        <video src={incident.videoUrl} className="w-full h-full object-cover" />
-                        <div className="absolute inset-0 bg-slate-950/40 flex items-center justify-center group-hover:bg-slate-950/20 transition-colors">
-                          <div className="w-8 h-8 rounded-full bg-purple-600/90 text-white flex items-center justify-center font-bold text-xs">
-                            ▶
+                        <SafeEvidenceVideo compact src={incident.videoUrl} className="w-full h-full object-cover" />
+                        {isViewableWebEvidenceUrl(incident.videoUrl) && (
+                          <div className="absolute inset-0 bg-slate-950/40 flex items-center justify-center group-hover:bg-slate-950/20 transition-colors">
+                            <div className="w-8 h-8 rounded-full bg-purple-600/90 text-white flex items-center justify-center font-bold text-xs">
+                              ▶
+                            </div>
                           </div>
-                        </div>
+                        )}
                         <span className="absolute top-2 left-2 bg-slate-950/80 text-purple-400 font-extrabold text-[9px] px-2 py-0.5 rounded border border-purple-500/30">
                           VIDEO
                         </span>
@@ -330,16 +345,16 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
                 </button>
               </div>
 
-              {/* Delete button — only for RESOLVED or CANCELLED */}
+              {/* Archive button — only for RESOLVED or CANCELLED */}
               {(incident.status === 'RESOLVED' || incident.status === 'CANCELLED') && onDelete && (
                 <div className="pt-1">
                   <button
                     onClick={() => setShowDeleteConfirm(true)}
                     disabled={isProcessing}
-                    className="w-full py-3 px-4 rounded-xl bg-rose-900/30 border border-rose-700/50 hover:bg-rose-800/40 text-rose-400 text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                    className="w-full py-3 px-4 rounded-xl bg-amber-900/30 border border-amber-700/50 hover:bg-amber-800/40 text-amber-400 text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                   >
-                    <Trash2 className="w-4 h-4" />
-                    <span>DELETE RECORD PERMANENTLY</span>
+                    <Archive className="w-4 h-4" />
+                    <span>ARCHIVE RECORD</span>
                   </button>
                 </div>
               )}
@@ -404,41 +419,14 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
         </div>
       )}
 
-      {/* Delete Confirmation Dialog */}
-      {showDeleteConfirm && (
-        <div className="fixed inset-0 z-[10005] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-rose-700/50 rounded-2xl p-6 w-full max-w-md space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center">
-                <Trash2 className="w-5 h-5 text-rose-400" />
-              </div>
-              <div>
-                <h4 className="text-sm font-black text-white">DELETE INCIDENT RECORD</h4>
-                <p className="text-xs text-rose-400 font-mono">{incident.referenceNumber}</p>
-              </div>
-            </div>
-            <div className="bg-rose-900/20 border border-rose-700/40 rounded-xl p-3">
-              <p className="text-xs text-rose-300 font-semibold">⚠️ This action is PERMANENT and cannot be undone.</p>
-              <p className="text-xs text-slate-400 mt-1">The incident record, GPS data, and all status history will be permanently erased from the system.</p>
-            </div>
-            <div className="flex gap-3">
-              <button
-                onClick={() => setShowDeleteConfirm(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-700 text-slate-300 text-xs font-bold hover:bg-slate-800 transition-colors"
-              >
-                CANCEL
-              </button>
-              <button
-                onClick={handleConfirmDelete}
-                disabled={isProcessing}
-                className="flex-1 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-xs font-black transition-colors disabled:opacity-50"
-              >
-                {isProcessing ? 'DELETING...' : 'YES, DELETE PERMANENTLY'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Archive Confirmation Dialog */}
+      <ArchiveConfirmModal
+        isOpen={showDeleteConfirm}
+        referenceNumber={incident.referenceNumber}
+        isProcessing={isProcessing}
+        onCancel={() => setShowDeleteConfirm(false)}
+        onConfirm={handleConfirmDelete}
+      />
 
       {/* Evidence Lightbox Preview Modal */}
       {previewMedia && (
@@ -463,9 +451,9 @@ export const IncidentDetailModal: React.FC<IncidentDetailModalProps> = ({
 
             <div className="p-4 flex-1 flex items-center justify-center bg-black overflow-hidden min-h-[300px]">
               {previewMedia.type === 'photo' ? (
-                <img src={previewMedia.url} alt="Evidence" className="max-h-[65vh] w-auto object-contain rounded-lg" />
+                <SafeEvidenceImage src={previewMedia.url} alt="Evidence" className="max-h-[65vh] w-auto object-contain rounded-lg" />
               ) : (
-                <video src={previewMedia.url} controls autoPlay className="max-h-[65vh] w-full rounded-lg" />
+                <SafeEvidenceVideo src={previewMedia.url} controls autoPlay className="max-h-[65vh] w-full rounded-lg" />
               )}
             </div>
 

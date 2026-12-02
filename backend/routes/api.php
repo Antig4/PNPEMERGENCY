@@ -21,6 +21,16 @@ Route::get('/health', function () {
     ]);
 });
 
+// Public Evidence Media Retrieval (randomized filenames; Image/img tags do not send Bearer headers)
+Route::get('/evidence/{folder}/{filename}', [IncidentController::class, 'getEvidenceFile'])
+    ->where('folder', 'photos|videos');
+
+// Public Custom Station Logo Retrieval
+Route::get('/station-logos/{filename}', [\App\Http\Controllers\Api\StationController::class, 'getStationLogoFile']);
+
+// Public Station Contact Directory (cached locally on mobile for offline native dialing)
+Route::get('/stations/directory', [\App\Http\Controllers\Api\StationController::class, 'directory']);
+
 // Public Authentication
 Route::prefix('auth')->group(function () {
     Route::post('/register', [AuthController::class, 'register']);
@@ -64,6 +74,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // ----------------------------------------------------
     Route::middleware('role:CITIZEN')->group(function () {
         Route::get('/citizen/profile', [CitizenController::class, 'profile']);
+        Route::put('/citizen/profile', [CitizenController::class, 'updateProfile']);
+        Route::patch('/citizen/profile', [CitizenController::class, 'updateProfile']);
         Route::post('/incidents', [IncidentController::class, 'store']);
         Route::get('/citizen/incidents', [CitizenController::class, 'incidents']);
         Route::get('/citizen/active-incident', [CitizenController::class, 'activeIncident']);
@@ -97,12 +109,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/station/dashboard', [\App\Http\Controllers\Api\StationController::class, 'dashboard']);
         Route::get('/station/statistics', [\App\Http\Controllers\Api\StationController::class, 'dashboard']);
         Route::get('/station/incidents', [\App\Http\Controllers\Api\StationController::class, 'incidents']);
+        Route::post('/station/incidents/phone-report', [\App\Http\Controllers\Api\StationController::class, 'storePhoneReport']);
         Route::get('/station/incidents/{incident}', [\App\Http\Controllers\Api\StationController::class, 'incidentDetail']);
         Route::get('/station/patrols', [\App\Http\Controllers\Api\StationController::class, 'patrols']);
         Route::post('/station/incidents/{incident}/dispatch', [\App\Http\Controllers\Api\StationController::class, 'dispatchPatrol']);
         Route::post('/station/incidents/{incident}/receive', [\App\Http\Controllers\Api\StationController::class, 'receiveIncident']);
         Route::get('/station/incoming-alerts', [\App\Http\Controllers\Api\StationController::class, 'incomingAlerts']);
         Route::get('/station/profile', [\App\Http\Controllers\Api\StationController::class, 'profile']);
+        Route::put('/station/profile', [\App\Http\Controllers\Api\StationController::class, 'updateProfile']);
         Route::get('/station/reports/analytics', [\App\Http\Controllers\Api\AdminController::class, 'reportsAnalytics']);
         Route::get('/station/stations', [\App\Http\Controllers\Api\AdminController::class, 'stations']);
 
@@ -127,7 +141,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/admin/incidents/{incident}/cancel', [\App\Http\Controllers\Api\AdminController::class, 'cancel']);
         Route::post('/admin/incidents/{incident}/verify', [\App\Http\Controllers\Api\AdminController::class, 'verify']);
         Route::post('/admin/incidents/{incident}/request-assistance', [\App\Http\Controllers\Api\AdminController::class, 'requestAssistance']);
+        Route::post('/admin/incidents/{incident}/archive', [\App\Http\Controllers\Api\AdminController::class, 'archiveIncident']);
         Route::delete('/admin/incidents/{incident}', [\App\Http\Controllers\Api\AdminController::class, 'destroy']);
+        Route::get('/admin/incidents-archived', [\App\Http\Controllers\Api\AdminController::class, 'archivedIncidents']);
+        Route::post('/admin/incidents/{id}/restore', [\App\Http\Controllers\Api\AdminController::class, 'restoreIncident']);
+        Route::delete('/admin/incidents/{id}/force-delete', [\App\Http\Controllers\Api\AdminController::class, 'forceDeleteIncident']);
+        Route::get('/admin/settings/command-center', [\App\Http\Controllers\Api\AdminController::class, 'getCommandCenterProfile']);
+        Route::put('/admin/settings/command-center', [\App\Http\Controllers\Api\AdminController::class, 'updateCommandCenterProfile']);
+        Route::patch('/admin/settings/command-center', [\App\Http\Controllers\Api\AdminController::class, 'updateCommandCenterProfile']);
         Route::get('/admin/patrols', [\App\Http\Controllers\Api\AdminController::class, 'patrols']);
         Route::get('/admin/stations', [\App\Http\Controllers\Api\AdminController::class, 'stations']);
         Route::post('/admin/stations', [\App\Http\Controllers\Api\AdminController::class, 'storeStation']);
