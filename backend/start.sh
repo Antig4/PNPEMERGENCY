@@ -27,4 +27,5 @@ if [ "$AUTO_SEED" = "true" ]; then
   php artisan db:seed --force || true
 fi
 
-exec php artisan serve --host=0.0.0.0 --port="${PORT:-8000}"
+export PHP_CLI_SERVER_WORKERS="${PHP_CLI_SERVER_WORKERS:-4}"
+exec php artisan serve --host=0.0.0.0 --port="${PORT:-8000}" --no-reload

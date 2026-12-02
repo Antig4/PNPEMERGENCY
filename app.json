@@ -62,7 +62,7 @@
       "reactCompiler": true
     },
     "extra": {
-      "EXPO_PUBLIC_API_URL": "http://192.168.137.1:8000/api",
+      "EXPO_PUBLIC_API_URL": "https://pnp-emergencylinks.up.railway.app/api",
       "eas": {
         "projectId": "cd584c99-7894-423c-a0a9-5ec6462b1516"
       }
